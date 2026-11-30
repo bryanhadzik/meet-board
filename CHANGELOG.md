@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Underwater camera at each start.** Stream page: a switch, a hold time (default 5 s) and the OBS scene name.
+  At each race start OBS hard-cuts to the underwater scene, holds, then returns to the scene that was on.
+  Skipped for the test race, a missing scene, or an underwater camera with no picture; a scene change by
+  the operator during the hold is kept.
+
 - **Stream moved off YouTube.** The YouTube channel setting is gone: `/api/stream_link` now only says
   `live` / `off` (the player's address is a MeetDeck setting, Cloudflare Stream by default). QR and
   warm-up slides say "live stream"; "Copy YouTube chapters" is now "Copy event times"

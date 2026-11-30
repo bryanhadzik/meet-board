@@ -126,6 +126,17 @@
                     {% if obs_password_set %}<label style="font-weight:normal; margin-left:6px;"><input type="checkbox" name="obs_password_clear"> clear</label>{% endif %}
                     <button class="btn btn-default" type="submit">Save</button>
                 </form>
+                <form action="/stream" method="POST" class="form-inline" style="margin:10px 0 6px;">
+                    <input type="hidden" name="uw_form" value="1"><input type="hidden" name="return_to" value="/stream">
+                    <label style="font-weight:normal;"><input type="checkbox" name="uw_cut_on" {{ 'checked' if uw_cut_on }}> Underwater camera at each start</label>
+                    <label style="font-weight:normal; margin-left:8px;">for
+                        <input class="form-control" name="uw_cut_secs" type="number" min="1" max="30" step="0.5" value="{{ uw_cut_secs }}" style="width:80px;"> seconds</label>
+                    <label style="font-weight:normal; margin-left:8px;">OBS scene
+                        <input class="form-control" name="uw_scene" value="{{ uw_scene }}" style="width:140px;"></label>
+                    <button class="btn btn-default" type="submit">Save</button>
+                </form>
+                <p class="help-block">When a race starts, OBS cuts to the underwater scene, holds it, then fades back to the scene that was on.
+                    Skipped for the test race (event 99) and whenever the underwater camera has no picture.</p>
                 <p class="help-block">In OBS: Tools &gt; WebSocket Server Settings &gt; Enable WebSocket server (port 4455), set a
                     password and enter it here. If OBS is closed the boards and overlay keep working; this card just waits
                     and reconnects every 5 seconds.</p>

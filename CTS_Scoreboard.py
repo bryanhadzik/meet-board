@@ -2712,7 +2712,57 @@ def _race_over(event, heat):
         print('break slide:', e)
 
 
+UW_CUT = {'gen': 0, 'last': ''}
+
+
+def _underwater_cut(event):
+    """At each start: cut OBS to the underwater scene (hard cut, so the dive isn't missed), hold uw_cut_secs, then
+    go back to whatever scene was on. Skips the test race, a missing scene, and a camera with no picture - a dead
+    camera never blacks out the stream. If the operator changes scenes during the hold, theirs stays."""
+    if not settings.get('uw_cut_on') or str(event or '').strip() in ('', str(TEST_EVENT)):
+        return
+    if obs.status().get('link') != 'up':
+        return
+    UW_CUT['gen'] += 1
+    gen = UW_CUT['gen']
+    uw = settings.get('uw_scene') or 'Underwater'
+    secs = float(settings.get('uw_cut_secs') or 5)
+
+    def run():
+        try:
+            prev = obs.call('GetCurrentProgramScene').get('currentProgramSceneName') or obs.call('GetCurrentProgramScene').get('sceneName')
+            if prev == uw:
+                return
+            items = obs.call('GetSceneItemList', {'sceneName': uw}).get('sceneItems') or []
+            cams = [i for i in items if i.get('inputKind') == 'ffmpeg_source' and i.get('sceneItemEnabled', True)]
+            if cams:
+                ms = obs.call('GetMediaInputStatus', {'inputName': cams[0]['sourceName']}).get('mediaState')
+                if ms not in ('OBS_MEDIA_STATE_PLAYING',):
+                    UW_CUT['last'] = 'skipped: underwater camera has no picture (%s)' % ms
+                    return
+            try:
+                obs.call('SetSceneSceneTransitionOverride', {'sceneName': uw, 'transitionName': 'Cut'})
+            except Exception:
+                pass
+            obs.call('SetCurrentProgramScene', {'sceneName': uw})
+            UW_CUT['last'] = 'event %s: underwater %.1f s' % (event, secs)
+            time.sleep(secs)
+            if UW_CUT['gen'] != gen:            # a newer start took over
+                return
+            now = obs.call('GetCurrentProgramScene')
+            if (now.get('currentProgramSceneName') or now.get('sceneName')) == uw:
+                obs.call('SetCurrentProgramScene', {'sceneName': prev})
+        except Exception as e:
+            UW_CUT['last'] = 'error: %s' % e
+            print('underwater cut:', e)
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _race_started():
+    try:
+        _underwater_cut(race_book.s.get('current_event'))
+    except Exception as e:
+        print('underwater cut:', e)
     _stream_activity()
     try:
         TOUCH.on_start()
@@ -3420,6 +3470,15 @@ def route_settings():
             if changed:
                 obs.reconnect()
 
+        if 'uw_form' in flask.request.form:      # underwater camera: cut to it for a few seconds at each start
+            settings['uw_cut_on'] = 'uw_cut_on' in flask.request.form
+            try:
+                settings['uw_cut_secs'] = max(1.0, min(30.0, float(flask.request.form.get('uw_cut_secs') or 5)))
+            except ValueError:
+                settings['uw_cut_secs'] = 5.0
+            settings['uw_scene'] = (flask.request.form.get('uw_scene') or '').strip() or 'Underwater'
+            modified = True
+
         if 'scb_folder' in flask.request.form:
             settings['scb_folder'] = flask.request.form.get('scb_folder', '').strip().strip('"')
             _scb_watch['signature'] = None  # force a reload on the next poll
@@ -3498,6 +3557,9 @@ def route_settings():
                 scb_folder=settings.get('scb_folder', ''),
                 obs_url=settings.get('obs_url', 'ws://127.0.0.1:4455'),
                 obs_password_set=bool(settings.get('obs_password')),
+                uw_cut_on=bool(settings.get('uw_cut_on')),
+                uw_cut_secs=settings.get('uw_cut_secs', 5),
+                uw_scene=settings.get('uw_scene', 'Underwater'),
                 can_undo_schedule=bool(settings.get('event_info_prev')),
                 schedule_prev_name=settings.get('schedule_filename_prev', ''),
                 scb_watch_status=_scb_watch.get('message', ''),
