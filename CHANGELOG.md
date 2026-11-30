@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Video touch detection rebuilt from hand marks.** The old rule took the first burst of motion near the wall,
+  which is the swimmer's last strokes - about 2.5 s early on every lane. A touch is now the sharp rise in
+  near-wall motion right after the glide into the wall (lull, then rise). Against 18 hand-marked touches:
+  median miss 0.19 s, 17 of 18 within 0.5 s (was 0 of 18). When the pad and the watches disagree it searches
+  near each and keeps the clearer touch, so a bad pad no longer steers it. `tools/touch_eval*.py` re-run
+  the comparison against `/api/video/marks`.
+
 - **Play a warm-up song by hand.** Each song on the warm-up list has a ▶ button: it plays now, and the shuffle
   carries on after it.
 

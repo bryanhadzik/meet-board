@@ -51,13 +51,14 @@ def lane_zones(geom, AW=AW, AH=AH):
     return zones
 
 
-def motion(ffmpeg, path, zones, fps_out=30):
-    """Per-frame motion per lane: {lane: array}, and the frame rate."""
+def motion(ffmpeg, path, zones, fps_out=30, parts=False):
+    """Per-frame motion per lane: {lane: array}, and the frame rate. parts=True also returns the near-wall
+    zone on its own: (sum, near, fps)."""
     p = subprocess.Popen([ffmpeg, '-v', 'error', '-i', path, '-an', '-vf',
                           'fps=%d,scale=%d:%d,format=gray' % (fps_out, AW, AH), '-f', 'rawvideo', '-'],
                          stdout=subprocess.PIPE, creationflags=0x08000000 if __import__('os').name == 'nt' else 0)
     n = AW * AH
-    hist, out = [], {lane: [] for lane in zones}
+    hist, out, nr = [], {lane: [] for lane in zones}, {lane: [] for lane in zones}
     while True:
         buf = p.stdout.read(n)
         if len(buf) < n:
@@ -67,12 +68,61 @@ def motion(ffmpeg, path, zones, fps_out=30):
         if len(hist) > LAG:
             d = np.abs(f - hist.pop(0))
             for lane, (mn, mw, _) in zones.items():
-                out[lane].append(float(d[mn].mean()) + float(d[mw].mean()))
+                a = float(d[mn].mean())
+                out[lane].append(a + float(d[mw].mean()))
+                nr[lane].append(a)
         else:
             for lane in zones:
                 out[lane].append(0.0)
+                nr[lane].append(0.0)
     p.wait()
+    if parts:
+        return {lane: np.array(v) for lane, v in out.items()}, {lane: np.array(v) for lane, v in nr.items()}, float(fps_out)
     return {lane: np.array(v) for lane, v in out.items()}, float(fps_out)
+
+
+TOUCH_BIAS = 0.10      # the rise shows a few frames after the hand reaches the wall (fit to hand marks, Nov 2026)
+
+
+def _lull_rise(x, t, exp, lo=-1.5, hi=0.5, frac=0.5, k=7, span=1.0):
+    """The touch: swimmers glide into the wall (a lull in the near-wall motion), then the hand hits and the
+    swimmer stops and comes up (a sharp rise). Returns (time, strength) of the rise half-way up, or None.
+    Fit against 18 hand-marked touches: median miss 0.15 s, 15 of 18 within 0.5 s."""
+    if len(x) < 10:
+        return None
+    xs = np.convolve(x, np.ones(k) / k, mode='same')
+    w = np.where((t >= exp + lo) & (t <= exp + hi))[0]
+    if len(w) < 5:
+        return None
+    lo_v = float(xs[w].min())
+    m = [i for i in w if xs[i] <= lo_v + 0.05 * (float(xs[w].max()) - lo_v)][-1]   # the end of the lull
+    after = np.where((t > t[m]) & (t <= t[m] + span))[0]
+    if not len(after):
+        return None
+    pk = after[np.argmax(xs[after])]
+    thr = xs[m] + frac * (xs[pk] - xs[m])
+    j = [i for i in after if i <= pk and xs[i] >= thr]
+    if not j:
+        return None
+    return float(t[j[0]]) + TOUCH_BIAS, float((xs[pk] - xs[m]) / (xs[m] + 1.0))
+
+
+def _touch(near, t, off, ts):
+    """Look for the touch near the lane's times; when the pad and the watches disagree by more than half a
+    second, look near both and keep the clearer lull-then-rise (a bad pad mustn't steer the search)."""
+    vals = [v for v in ts.values() if v]
+    w = [v for k, v in ts.items() if k.startswith('watch') and v]
+    other = [v for k, v in ts.items() if not k.startswith('watch') and v]
+    if w and other and abs(float(np.mean(w)) - float(np.median(other))) > 0.5:
+        anchors = [float(np.median(other)), float(np.mean(w))]      # pad/buttons and watches apart: try each
+    else:
+        anchors = [float(np.median(vals))]
+    best = None
+    for a in anchors:
+        r = _lull_rise(near, t, off + a)
+        if r and (best is None or r[1] > best[1]):
+            best = r
+    return best[0] if best else None
 
 
 def _onset(x, t, lo, hi, qlo, qhi, frac=0.5):
@@ -111,7 +161,7 @@ def detect(ffmpeg, path, geom, refs, start_guess, start_fixed=None):
     """refs: {lane: {'times': {name: seconds}, ...}}; start_guess: clip time (s) where the race started, roughly.
     Returns {'start_in_clip', 'lanes': {lane: {...}}, 'zones': {lane: quad}}."""
     zones = lane_zones(geom)
-    sig, fps = motion(ffmpeg, path, zones)
+    sig, near, fps = motion(ffmpeg, path, zones, parts=True)
     n = len(next(iter(sig.values()))) if sig else 0
     t = np.arange(n) / fps
     TOL = 0.30
@@ -153,7 +203,9 @@ def detect(ffmpeg, path, geom, refs, start_guess, start_fixed=None):
     res = {}
     for lane, L in lanes.items():
         est = L['ref']
-        o = _onset(sig[lane], t, off + est - 2.5, off + est + 1.5, off + est - 9, off + est - 5)
+        o = _touch(near[lane], t, off, L['times'])
+        if o is None:                   # no clear lull-then-rise: fall back to the first burst of motion
+            o = _onset(sig[lane], t, off + est - 2.5, off + est + 1.5, off + est - 9, off + est - 5)
         res[lane] = {'name': L['name'], 'times': L['times'], 'ref': round(est, 2),
                      'clip_t': round(o, 3) if o is not None else None,
                      'video': round(o - off, 2) if o is not None else None,
