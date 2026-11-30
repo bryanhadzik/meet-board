@@ -297,6 +297,18 @@ class MusicState:
         self.shuffle.reset()
         return self._play_next(files)
 
+    def play_warmup(self, track, files):
+        """Play one warm-up song now (the ▶ on its row); the shuffle carries on after it, without repeating it."""
+        if track not in (files or []):
+            return 'unknown song'
+        q = [f for f in self.shuffle._queue if f != track]
+        self.shuffle._queue, self.shuffle._last = q, track
+        self.mode = 'warmup'
+        self.track, self.status, self.position, self.duration = track, 'playing', 0.0, 0.0
+        self.play_id += 1
+        self.seq += 1
+        return None
+
     def skip_warmup(self, files):
         """Operator pressed Skip."""
         if self.mode != 'warmup':

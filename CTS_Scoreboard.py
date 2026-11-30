@@ -3167,6 +3167,8 @@ def ws_music_cmd(d=None):
         err = music_state.start_warmup(_warmup_files())
     elif action == 'warmup_skip':
         err = music_state.skip_warmup(_warmup_files())
+    elif action == 'warmup_play':
+        err = music_state.play_warmup(d.get('track'), _warmup_files())
     elif action == 'warmup_stop':
         music_state.stop_warmup()
         err = None

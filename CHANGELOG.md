@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Play a warm-up song by hand.** Each song on the warm-up list has a ▶ button: it plays now, and the shuffle
+  carries on after it.
+
 - **Underwater camera at each start.** Stream page: a switch, a hold time (default 5 s) and the OBS scene name.
   At each race start OBS hard-cuts to the underwater scene, holds, then returns to the scene that was on.
   Skipped for the test race, a missing scene, or an underwater camera with no picture; a scene change by

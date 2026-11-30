@@ -88,6 +88,8 @@
   .wubtn { font-size:17px; padding:12px 22px; font-weight:700; }
   .wubtn.on { background:#b3301f; border-color:#b3301f; color:#fff; }
   .wusongs { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .wuplay{border:1px solid #2a9fb3;background:#fff;color:#0a6b7c;border-radius:50%;width:26px;height:26px;line-height:22px;padding:0;margin-right:8px;cursor:pointer;flex:none}
+  .wuplay:hover{background:#0a6b7c;color:#fff}
   .wusong { display:flex; align-items:center; gap:8px; padding:6px 10px; border:1px solid #d7dde0;
             border-radius:8px; background:#fff; font-size:14px; }
   .wusong.cur { border-color:#1d7a46; background:#eefaf2; font-weight:600; }
@@ -375,6 +377,10 @@ function renderWarmup() {
   warmup.forEach(function (w) {
     var d = document.createElement('div');
     d.className = 'wusong' + (on && st.track === w.file ? ' cur' : '');
+    var pb = document.createElement('button'); pb.type = 'button'; pb.className = 'wuplay'; pb.textContent = '\u25B6';
+    pb.title = 'Play this song now (the shuffle carries on after it)';
+    pb.addEventListener('click', function () { cmd('warmup_play', {track: w.file}); });
+    d.appendChild(pb);
     var t = document.createElement('span'); t.textContent = w.title; d.appendChild(t);
     if (w.duration) { var l = document.createElement('span'); l.className = 'len'; l.textContent = fmt(w.duration); d.appendChild(l); }
     if (w.stream_ok) { var o = document.createElement('span'); o.className = 'okst'; o.textContent = 'OK ON STREAM'; d.appendChild(o); }

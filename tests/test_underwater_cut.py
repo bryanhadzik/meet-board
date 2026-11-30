@@ -71,3 +71,15 @@ def test_operator_change_during_hold_is_kept(monkeypatch):
     fake.scene = 'Wide shot'                # the operator switched by hand
     time.sleep(0.4)
     assert fake.scene == 'Wide shot'
+
+
+def test_play_one_warmup_song_then_shuffle_continues():
+    import music
+    m = music.MusicState()
+    files = ['a.mp3', 'b.mp3', 'c.mp3']
+    assert m.start_warmup(files) is None
+    assert m.play_warmup('nope.mp3', files) == 'unknown song'
+    assert m.play_warmup('c.mp3', files) is None
+    assert m.mode == 'warmup' and m.track == 'c.mp3' and m.status == 'playing'
+    m.advance(files)
+    assert m.track != 'c.mp3' and m.mode == 'warmup'
