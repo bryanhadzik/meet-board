@@ -160,6 +160,7 @@
       <button class="btn" type="button" id="annCancel" hidden>Cancel the automatic one</button>
       <button class="btn" type="button" id="annTest" title="Plays announcements over and over (a test line, the first heats of the meet and the one-off announcements) so you can walk the deck and check the speakers. Press again to stop.">Test audio system</button>
       <button class="btn" type="button" id="annOne" title="Says one announcement once on the pool speakers (the meet's first heat, or a sound-check line when no meet is loaded). Nothing is marked as announced.">Play one announcement</button>
+      <button class="btn" type="button" id="annNoise" title="Steady pink noise on the pool speakers at -20 dBFS (a standard reference level) for setting the mixer and amp gain and checking each speaker zone. The music dips while it plays. Press again to stop.">Pink noise</button>
       <button class="btn" type="button" id="annTestHere" title="Plays the same test loop on this device instead of the pool PC - e.g. a phone connected to a Bluetooth speaker. Press again to stop.">Test on this device</button>
       <label class="vol annvol" title="Announcements only - the music volume is separate. Over 100% boosts quiet clips.">Announcement volume <input type="range" id="annVol" min="0" max="150" value="100"> <span id="annVolT">100%</span></label>
       <span class="small" id="annInfo"></span>
@@ -701,6 +702,9 @@ $('up').addEventListener('submit', function (ev) {
     $('annTest').classList.toggle('busy', !!d.test);
     $('annTest').disabled = !d.speaker && !d.test;
     $('annOne').disabled = !d.speaker;
+    $('annNoise').textContent = d.noise ? 'Stop pink noise' : 'Pink noise';
+    $('annNoise').classList.toggle('busy', !!d.noise);
+    $('annNoise').disabled = !d.speaker && !d.noise;
     var info = [];
     if (!d.speaker) info.push('No speaker tab open - open /music?speaker=1 on the pool PC.');
     if (d.clips < d.clips_total) info.push(d.clips + ' of ' + d.clips_total + ' voice clips loaded; missing words use the PC voice.');
@@ -757,6 +761,7 @@ $('up').addEventListener('submit', function (ev) {
     });
   })();
   $('annTest').addEventListener('click', function () { $('annInfo').textContent = ''; annPost({action: 'test', on: !(ANN && ANN.test)}); });
+  $('annNoise').addEventListener('click', function () { $('annInfo').textContent = ''; annPost({action: 'noise', on: !(ANN && ANN.noise)}); });
   $('annOne').addEventListener('click', function () {
     $('annInfo').textContent = '';
     annPost({action: 'test_one'}).then(function () { if (ANN && ANN.said) $('annInfo').textContent = 'Playing on the speakers: "' + ANN.said + '"'; });
@@ -839,6 +844,46 @@ if (SPEAKER) {
     try { annPlayer.pause(); } catch (e) {}
     if (window.speechSynthesis) speechSynthesis.cancel();
     annDuck(false);
+  });
+  // ---- pink noise test tone: looped, -20 dBFS RMS, straight to the output (music dips under it) ----
+  var noise = {src: null, gain: null, buf: null};
+  function pinkBuffer() {
+    var n = ctx.sampleRate * 10, buf = ctx.createBuffer(1, n, ctx.sampleRate), x = buf.getChannelData(0);
+    var b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, sq = 0, i, w;
+    for (i = 0; i < n; i++) {             // Paul Kellet's pink filter on white noise
+      w = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856; b4 = 0.55000 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.0168980;
+      x[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
+      sq += x[i] * x[i];
+    }
+    var k = 0.1 / Math.sqrt(sq / n);       // 0.1 RMS = -20 dBFS
+    for (i = 0; i < n; i++) x[i] = Math.max(-1, Math.min(1, x[i] * k));
+    var f = Math.min(2000, n / 4);          // cross-fade the ends so the loop has no click
+    for (i = 0; i < f; i++) { var a = i / f; x[i] = x[i] * a + x[n - f + i] * (1 - a); }
+    return buf;
+  }
+  function noiseStop() {
+    if (!noise.src) return;
+    var s = noise.src, g = noise.gain; noise.src = null;
+    g.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
+    setTimeout(function () { try { s.stop(); } catch (e) {} s.disconnect(); g.disconnect(); }, 600);
+    if (!annBusy) annDuck(false);
+  }
+  socket.on('pink_noise', function (d) {
+    if (!ready || !d) return;
+    if (!ctx) audioInit();
+    if (!ctx) return;
+    if (!d.on) { noiseStop(); return; }
+    if (noise.src) return;
+    if (ctx.state === 'suspended') ctx.resume();
+    noise.buf = noise.buf || pinkBuffer();
+    noise.src = ctx.createBufferSource(); noise.src.buffer = noise.buf; noise.src.loop = true;
+    noise.src.loopEnd = noise.buf.duration - Math.min(2000, noise.buf.length / 4) / ctx.sampleRate;
+    noise.gain = ctx.createGain(); noise.gain.gain.value = 0;
+    noise.src.connect(noise.gain); noise.gain.connect(master);
+    noise.src.start(); noise.gain.gain.setTargetAtTime(1, ctx.currentTime, 0.1);
+    annDuck(true);
   });
   socket.on('announce_play', function (d) {
     if (!ready || !d || !d.items) return;

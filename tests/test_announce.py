@@ -120,6 +120,17 @@ def test_play_one_test_announcement(board, monkeypatch):
     assert c.post('/api/announce', json={'action': 'test_one'}).status_code == 400
 
 
+def test_pink_noise_on_off(board, monkeypatch):
+    c = C.app.test_client()
+    r = c.post('/api/announce', json={'action': 'noise', 'on': True}).get_json()
+    assert r['noise'] is True and [d for ev, d, k in board if ev == 'pink_noise'][-1] == {'on': True}
+    r = c.post('/api/announce', json={'action': 'noise', 'on': False}).get_json()
+    assert r['noise'] is False and [d for ev, d, k in board if ev == 'pink_noise'][-1] == {'on': False}
+    monkeypatch.setattr(C.music_state, 'speaker_sid', None)
+    assert c.post('/api/announce', json={'action': 'noise', 'on': True}).status_code == 400
+    assert C._ann['noise'] is False
+
+
 def test_warmup_slide_comes_down_at_start_time(board, monkeypatch):
     import datetime as dt
     monkeypatch.setattr(C, 'send_event_info', lambda: None)

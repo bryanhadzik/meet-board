@@ -2428,7 +2428,8 @@ def route_music_stream_mute():
 # next heat; optionally it fires by itself when a race is over.
 _ann = {'announced': set(), 'swum': set(), 'override': None, 'last': None, 'last_text': '', 'seq': 0, 'timer': None,
         'now': None,     # what was said last (heat or one-off): {'title', 'text'}
-        'test': False}   # sound-system test: the speaker tab loops announcements until stopped
+        'test': False,   # sound-system test: the speaker tab loops announcements until stopped
+        'noise': False}  # pink noise test tone on the speakers until stopped
 
 
 def _ann_settings():
@@ -2494,6 +2495,7 @@ def _ann_view():
     out['extras'] = [{'clip': k, 'label': lab, 'text': t, 'have': k in have} for k, lab, t in announce.EXTRAS]
     out['now'] = _ann['now']
     out['test'] = bool(_ann.get('test'))
+    out['noise'] = bool(_ann.get('noise'))
     out['ago'] = int(time.time() - _ann['at']) if _ann.get('at') else None
     if _ann['last']:
         e, h = _ann['last']
@@ -2583,6 +2585,17 @@ def _ann_test_one():
                   namespace='/music', to=music_state.speaker_sid)
     print('Test announcement: %s' % x['text'])
     return None, x['text']
+
+
+def _ann_noise(on):
+    """Pink noise on the speakers (steady, -20 dBFS RMS) for setting amp / mixer gain and checking each zone."""
+    if on and not music_state.speaker_sid:
+        return 'no speaker tab open (/music?speaker=1 on the pool PC)'
+    _ann['noise'] = bool(on)
+    if music_state.speaker_sid:
+        socketio.emit('pink_noise', {'on': bool(on)}, namespace='/music', to=music_state.speaker_sid)
+    print('Pink noise %s' % ('on' if on else 'off'))
+    return None
 
 
 def _ann_playing(key, text):
@@ -2833,6 +2846,8 @@ def route_api_announce():
             err = _ann_test(bool(d.get('on')))
         elif act == 'test_one':
             err, said = _ann_test_one()
+        elif act == 'noise':
+            err = _ann_noise(bool(d.get('on')))
         elif act in ('next', 'prev'):
             order, key = _ann_order(), _ann_target()
             if key in order:
@@ -3039,8 +3054,8 @@ def ws_music_disconnect(*args):
     if flask.request.sid == music_state.speaker_sid:
         music_state.speaker_sid = None
         music_state.speaker_ready = False
-        if _ann.get('test'):                 # the tab that was looping the sound test is gone
-            _ann['test'] = False
+        if _ann.get('test') or _ann.get('noise'):    # the tab that was looping the sound test / noise is gone
+            _ann['test'] = _ann['noise'] = False
             _ann_broadcast()
         _music_broadcast()
 
@@ -3052,8 +3067,8 @@ def ws_music_speaker(d=None):
     music_state.speaker_ready = bool((d or {}).get('ready'))
     if old and old != flask.request.sid:
         socketio.emit('speaker_standby', {}, namespace='/music', to=old)
-        if _ann.get('test'):
-            _ann['test'] = False
+        if _ann.get('test') or _ann.get('noise'):
+            _ann['test'] = _ann['noise'] = False
             _ann_broadcast()
     _music_broadcast()
 
