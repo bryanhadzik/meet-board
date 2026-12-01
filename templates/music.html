@@ -159,6 +159,7 @@
         <option value="10">10 s</option><option value="20">20 s</option><option value="30">30 s</option></select></label>
       <button class="btn" type="button" id="annCancel" hidden>Cancel the automatic one</button>
       <button class="btn" type="button" id="annTest" title="Plays announcements over and over (a test line, the first heats of the meet and the one-off announcements) so you can walk the deck and check the speakers. Press again to stop.">Test audio system</button>
+      <button class="btn" type="button" id="annOne" title="Says one announcement once on the pool speakers (the meet's first heat, or a sound-check line when no meet is loaded). Nothing is marked as announced.">Play one announcement</button>
       <button class="btn" type="button" id="annTestHere" title="Plays the same test loop on this device instead of the pool PC - e.g. a phone connected to a Bluetooth speaker. Press again to stop.">Test on this device</button>
       <label class="vol annvol" title="Announcements only - the music volume is separate. Over 100% boosts quiet clips.">Announcement volume <input type="range" id="annVol" min="0" max="150" value="100"> <span id="annVolT">100%</span></label>
       <span class="small" id="annInfo"></span>
@@ -699,6 +700,7 @@ $('up').addEventListener('submit', function (ev) {
     $('annTest').textContent = d.test ? 'Stop audio test' : 'Test audio system';
     $('annTest').classList.toggle('busy', !!d.test);
     $('annTest').disabled = !d.speaker && !d.test;
+    $('annOne').disabled = !d.speaker;
     var info = [];
     if (!d.speaker) info.push('No speaker tab open - open /music?speaker=1 on the pool PC.');
     if (d.clips < d.clips_total) info.push(d.clips + ' of ' + d.clips_total + ' voice clips loaded; missing words use the PC voice.');
@@ -755,6 +757,10 @@ $('up').addEventListener('submit', function (ev) {
     });
   })();
   $('annTest').addEventListener('click', function () { $('annInfo').textContent = ''; annPost({action: 'test', on: !(ANN && ANN.test)}); });
+  $('annOne').addEventListener('click', function () {
+    $('annInfo').textContent = '';
+    annPost({action: 'test_one'}).then(function () { if (ANN && ANN.said) $('annInfo').textContent = 'Playing on the speakers: "' + ANN.said + '"'; });
+  });
   $('annVol').addEventListener('input', function () {
     $('annVolT').textContent = this.value + '%';
     window.annVolume = this.value / 100; if (window.annApplyVolume) window.annApplyVolume();   // hear it right away on the speaker tab

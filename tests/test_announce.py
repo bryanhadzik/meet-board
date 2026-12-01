@@ -107,6 +107,19 @@ def test_extra_announcement_buttons(board):
     assert 'x_welcome' in dict(A.clip_script())
 
 
+def test_play_one_test_announcement(board, monkeypatch):
+    c = C.app.test_client()
+    r = c.post('/api/announce', json={'action': 'test_one'}).get_json()
+    play = [d for ev, d, k in board if ev == 'announce_play'][-1]
+    assert play['text'].startswith("Event one. Women's 200 freestyle relay. Heat one.") and r['said'] == play['text']
+    assert [k for ev, d, k in board if ev == 'announce_play'][-1]['to'] == 'spk'
+    assert r['target']['event'] == 1 and r['last'] is None and not C._ann['announced']    # nothing marked announced
+    monkeypatch.setattr(C.meet_board, 'heat_order', lambda ei: [])                         # no meet loaded: the test line
+    assert c.post('/api/announce', json={'action': 'test_one'}).get_json()['said'].startswith('Sound check.')
+    monkeypatch.setattr(C.music_state, 'speaker_sid', None)
+    assert c.post('/api/announce', json={'action': 'test_one'}).status_code == 400
+
+
 def test_warmup_slide_comes_down_at_start_time(board, monkeypatch):
     import datetime as dt
     monkeypatch.setattr(C, 'send_event_info', lambda: None)

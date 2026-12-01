@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Play one announcement** (Music page, next to Test audio system / Test on this device): says one
+  announcement once on the pool speakers - the meet's first heat, or a sound-check line with no meet loaded.
+  Nothing is marked announced and the heat queue doesn't move. `POST /api/announce {action: test_one}`.
+
 - **Video touch detection rebuilt from hand marks.** The old rule took the first burst of motion near the wall,
   which is the swimmer's last strokes - about 2.5 s early on every lane. A touch is now the sharp rise in
   near-wall motion right after the glide into the wall (lull, then rise). Against 18 hand-marked touches:

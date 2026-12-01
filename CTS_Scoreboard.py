@@ -2571,6 +2571,20 @@ def _ann_test(on):
     return None
 
 
+def _ann_test_one():
+    """Sound check: say one announcement once on the speakers - the meet's first heat as it would really be
+    announced (the plain test line when no meet is loaded). Nothing is marked announced."""
+    if not music_state.speaker_sid:
+        return 'no speaker tab open (/music?speaker=1 on the pool PC)', ''
+    lst = _ann_test_list()
+    x = lst[1] if _ann_order() and len(lst) > 1 else lst[0]     # [1] is the first heat when a meet is loaded
+    _ann['seq'] += 1
+    socketio.emit('announce_play', {'id': _ann['seq'], 'items': x['items'], 'text': x['text']},
+                  namespace='/music', to=music_state.speaker_sid)
+    print('Test announcement: %s' % x['text'])
+    return None, x['text']
+
+
 def _ann_playing(key, text):
     """The Announce panel keeps showing this heat until the speaker tab says it's finished (announce_done),
     or until about how long it takes to say, if that never comes."""
@@ -2807,7 +2821,7 @@ def route_api_announce():
     if flask.request.method == 'POST':
         d = flask.request.get_json(silent=True, force=True) or {}
         act = d.get('action')
-        err = None
+        err, said = None, ''
         if act == 'play':
             if _ann['timer']:                # pressed by hand while the automatic one was waiting: don't say it twice
                 _ann['timer'].cancel()
@@ -2817,6 +2831,8 @@ def route_api_announce():
             err = _ann_play_extra(str(d.get('clip') or ''))
         elif act == 'test':
             err = _ann_test(bool(d.get('on')))
+        elif act == 'test_one':
+            err, said = _ann_test_one()
         elif act in ('next', 'prev'):
             order, key = _ann_order(), _ann_target()
             if key in order:
@@ -2852,6 +2868,8 @@ def route_api_announce():
         _ann_broadcast()
         if err:
             return _cors(flask.make_response(flask.jsonify({'ok': False, 'error': err, **_ann_view()}), 400))
+        if said:
+            return _cors(flask.jsonify({'ok': True, 'said': said, **_ann_view()}))
     return _cors(flask.jsonify({'ok': True, **_ann_view()}))
 
 
