@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Pink noise level** slider beside the Pink noise button (-50 to -10 dBFS, default -20), separate from the
+  music and announcement volumes; it changes the noise while it plays and is saved.
+
 - **Pink noise** (Music page audio tests): steady looped pink noise on the pool speakers at -20 dBFS RMS
   (a standard reference level) for setting mixer/amp gain and checking each speaker zone. The music dips
   under it; press again to stop. Stops if the speaker tab closes. `POST /api/announce {action: noise, on}`.

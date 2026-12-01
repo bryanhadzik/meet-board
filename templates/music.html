@@ -19,6 +19,7 @@
   .vol { display:flex; align-items:center; gap:8px; margin-left:auto; color:#8fa3a8; font-size:13px; }
   .vol input { width:160px; }
   .annvol { margin-left:auto; }
+  .noisevol { margin-left:0; } .noisevol input { width:120px; }
   .songs { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; }
   .song { position:relative; text-align:left; padding:16px 16px 16px 50px; border-radius:10px; border:1px solid var(--line);
           background:#fff; cursor:pointer; font:600 16px "Segoe UI", sans-serif; color:var(--ink); min-height:64px; }
@@ -161,6 +162,7 @@
       <button class="btn" type="button" id="annTest" title="Plays announcements over and over (a test line, the first heats of the meet and the one-off announcements) so you can walk the deck and check the speakers. Press again to stop.">Test audio system</button>
       <button class="btn" type="button" id="annOne" title="Says one announcement once on the pool speakers (the meet's first heat, or a sound-check line when no meet is loaded). Nothing is marked as announced.">Play one announcement</button>
       <button class="btn" type="button" id="annNoise" title="Steady pink noise on the pool speakers at -20 dBFS (a standard reference level) for setting the mixer and amp gain and checking each speaker zone. The music dips while it plays. Press again to stop.">Pink noise</button>
+      <label class="vol noisevol" title="Pink noise only - music and announcements have their own volume. -20 dBFS is the usual reference level for setting gain.">Pink noise level <input type="range" id="noiseDb" min="-50" max="-10" step="1" value="-20"> <span id="noiseDbT">-20 dBFS</span></label>
       <button class="btn" type="button" id="annTestHere" title="Plays the same test loop on this device instead of the pool PC - e.g. a phone connected to a Bluetooth speaker. Press again to stop.">Test on this device</button>
       <label class="vol annvol" title="Announcements only - the music volume is separate. Over 100% boosts quiet clips.">Announcement volume <input type="range" id="annVol" min="0" max="150" value="100"> <span id="annVolT">100%</span></label>
       <span class="small" id="annInfo"></span>
@@ -705,6 +707,7 @@ $('up').addEventListener('submit', function (ev) {
     $('annNoise').textContent = d.noise ? 'Stop pink noise' : 'Pink noise';
     $('annNoise').classList.toggle('busy', !!d.noise);
     $('annNoise').disabled = !d.speaker && !d.noise;
+    if (document.activeElement !== $('noiseDb') && d.noise_db != null) { $('noiseDb').value = d.noise_db; $('noiseDbT').textContent = d.noise_db + ' dBFS'; }
     var info = [];
     if (!d.speaker) info.push('No speaker tab open - open /music?speaker=1 on the pool PC.');
     if (d.clips < d.clips_total) info.push(d.clips + ' of ' + d.clips_total + ' voice clips loaded; missing words use the PC voice.');
@@ -761,6 +764,11 @@ $('up').addEventListener('submit', function (ev) {
     });
   })();
   $('annTest').addEventListener('click', function () { $('annInfo').textContent = ''; annPost({action: 'test', on: !(ANN && ANN.test)}); });
+  var noiseT = null;
+  $('noiseDb').addEventListener('input', function () {
+    var v = +this.value; $('noiseDbT').textContent = v + ' dBFS';
+    clearTimeout(noiseT); noiseT = setTimeout(function () { annPost({action: 'settings', noise_db: v}); }, 150);
+  });
   $('annNoise').addEventListener('click', function () { $('annInfo').textContent = ''; annPost({action: 'noise', on: !(ANN && ANN.noise)}); });
   $('annOne').addEventListener('click', function () {
     $('annInfo').textContent = '';
@@ -847,6 +855,7 @@ if (SPEAKER) {
   });
   // ---- pink noise test tone: looped, -20 dBFS RMS, straight to the output (music dips under it) ----
   var noise = {src: null, gain: null, buf: null};
+  function noiseLevel(db) { return Math.pow(10, ((db == null ? -20 : db) + 20) / 20); }   // the buffer is -20 dBFS RMS
   function pinkBuffer() {
     var n = ctx.sampleRate * 10, buf = ctx.createBuffer(1, n, ctx.sampleRate), x = buf.getChannelData(0);
     var b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, sq = 0, i, w;
@@ -875,14 +884,14 @@ if (SPEAKER) {
     if (!ctx) audioInit();
     if (!ctx) return;
     if (!d.on) { noiseStop(); return; }
-    if (noise.src) return;
+    if (noise.src) { noise.gain.gain.setTargetAtTime(noiseLevel(d.db), ctx.currentTime, 0.05); return; }
     if (ctx.state === 'suspended') ctx.resume();
     noise.buf = noise.buf || pinkBuffer();
     noise.src = ctx.createBufferSource(); noise.src.buffer = noise.buf; noise.src.loop = true;
     noise.src.loopEnd = noise.buf.duration - Math.min(2000, noise.buf.length / 4) / ctx.sampleRate;
     noise.gain = ctx.createGain(); noise.gain.gain.value = 0;
     noise.src.connect(noise.gain); noise.gain.connect(master);
-    noise.src.start(); noise.gain.gain.setTargetAtTime(1, ctx.currentTime, 0.1);
+    noise.src.start(); noise.gain.gain.setTargetAtTime(noiseLevel(d.db), ctx.currentTime, 0.1);
     annDuck(true);
   });
   socket.on('announce_play', function (d) {

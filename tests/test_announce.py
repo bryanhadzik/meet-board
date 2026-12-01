@@ -123,9 +123,16 @@ def test_play_one_test_announcement(board, monkeypatch):
 def test_pink_noise_on_off(board, monkeypatch):
     c = C.app.test_client()
     r = c.post('/api/announce', json={'action': 'noise', 'on': True}).get_json()
-    assert r['noise'] is True and [d for ev, d, k in board if ev == 'pink_noise'][-1] == {'on': True}
+    assert r['noise'] is True and [d for ev, d, k in board if ev == 'pink_noise'][-1]['on'] is True
     r = c.post('/api/announce', json={'action': 'noise', 'on': False}).get_json()
-    assert r['noise'] is False and [d for ev, d, k in board if ev == 'pink_noise'][-1] == {'on': False}
+    assert r['noise'] is False and [d for ev, d, k in board if ev == 'pink_noise'][-1]['on'] is False
+    r = c.post('/api/announce', json={'action': 'noise', 'on': True}).get_json()
+    assert r['noise_db'] == -20 and [d for ev, d, k in board if ev == 'pink_noise'][-1] == {'on': True, 'db': -20}
+    r = c.post('/api/announce', json={'action': 'settings', 'noise_db': -32}).get_json()   # its own level, live
+    assert r['noise_db'] == -32 and r['volume'] == 100
+    assert [d for ev, d, k in board if ev == 'pink_noise'][-1] == {'on': True, 'db': -32}
+    assert c.post('/api/announce', json={'action': 'settings', 'noise_db': 5}).get_json()['noise_db'] == -10
+    c.post('/api/announce', json={'action': 'noise', 'on': False})
     monkeypatch.setattr(C.music_state, 'speaker_sid', None)
     assert c.post('/api/announce', json={'action': 'noise', 'on': True}).status_code == 400
     assert C._ann['noise'] is False

@@ -2437,6 +2437,7 @@ def _ann_settings():
     a.setdefault('auto', False)
     a.setdefault('delay', 5)
     a.setdefault('volume', 100)          # % - announcements have their own level, apart from the music
+    a.setdefault('noise_db', -20)       # pink noise level, dBFS RMS (its own control, apart from music/announcements)
     a.setdefault('when', 'end')          # end: when the race is over | near: the last swimmer ~5 yards out (from splits)
     race_book.near_yards = 5 if (a.get('auto') and a.get('when') == 'near') else 0
     return a
@@ -2496,6 +2497,7 @@ def _ann_view():
     out['now'] = _ann['now']
     out['test'] = bool(_ann.get('test'))
     out['noise'] = bool(_ann.get('noise'))
+    out['noise_db'] = a.get('noise_db', -20)
     out['ago'] = int(time.time() - _ann['at']) if _ann.get('at') else None
     if _ann['last']:
         e, h = _ann['last']
@@ -2593,7 +2595,8 @@ def _ann_noise(on):
         return 'no speaker tab open (/music?speaker=1 on the pool PC)'
     _ann['noise'] = bool(on)
     if music_state.speaker_sid:
-        socketio.emit('pink_noise', {'on': bool(on)}, namespace='/music', to=music_state.speaker_sid)
+        socketio.emit('pink_noise', {'on': bool(on), 'db': _ann_settings().get('noise_db', -20)},
+                      namespace='/music', to=music_state.speaker_sid)
     print('Pink noise %s' % ('on' if on else 'off'))
     return None
 
@@ -2876,6 +2879,13 @@ def route_api_announce():
                     a['volume'] = max(0, min(150, int(round(float(d['volume'])))))
                 except (TypeError, ValueError):
                     pass
+            if 'noise_db' in d:
+                try:
+                    a['noise_db'] = max(-50, min(-10, int(round(float(d['noise_db'])))))
+                except (TypeError, ValueError):
+                    pass
+                if _ann.get('noise') and music_state.speaker_sid:     # playing now: change it right away
+                    socketio.emit('pink_noise', {'on': True, 'db': a['noise_db']}, namespace='/music', to=music_state.speaker_sid)
             save_settings()
         elif act == 'cancel' and _ann['timer']:
             _ann['timer'].cancel()
