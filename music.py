@@ -368,8 +368,11 @@ MIC_RANGES = {                      # key: (low, high, default)
     'volume': (0.0, 1.0, 0.9),              # mic level in the mix
     'duck_db': (0.0, 30.0, 10.0),           # how far the music dips while someone talks
     'duck_threshold_db': (-70.0, -10.0, -40.0),  # mic level that counts as talking
+    'gate_threshold_db': (-80.0, -10.0, -50.0),  # noise gate: mic stays silent below this
+    'gate_hold_ms': (50.0, 2000.0, 500.0),       # stays open this long after the voice drops
+    'gate_depth_db': (10.0, 80.0, 60.0),         # how far it turns the mic down when closed
 }
-MIC_FLAGS = {'on': False, 'muted': False, 'comp': True, 'duck': True,
+MIC_FLAGS = {'on': False, 'muted': False, 'comp': True, 'duck': True, 'gate': True,
              'auto': False}   # auto: the speaker tab sets gain, low cut and the music dip from the room
 
 

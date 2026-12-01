@@ -105,6 +105,11 @@
   .mic .meter i { position:absolute; left:0; top:0; bottom:0; width:0; background:linear-gradient(90deg,#3ddc84 0 70%,#f0c96a 70% 88%,#ff5a6e 88%); transition:width .08s linear; }
   .mic .duckflag { font:700 11px/1 "Segoe UI", sans-serif; letter-spacing:.08em; padding:4px 8px; border-radius:999px; background:#f0c96a; color:#2a1f00; visibility:hidden; }
   .mic .duckflag.on { visibility:visible; }
+  .mic .gateflag { font:700 11px/1 "Segoe UI", sans-serif; letter-spacing:.08em; padding:4px 8px; border-radius:999px; background:#555; color:#ddd; visibility:hidden; }
+  .mic .gateflag.show { visibility:visible; }
+  .mic .gateflag.open { background:#1d7a46; color:#fff; }
+  .mic .meter { position:relative; }
+  .mic .meter b.gt { position:absolute; top:-3px; bottom:-3px; width:2px; background:#f0c96a; }
   .mic .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:10px 22px; margin-top:14px; }
   .mic .grid label { display:block; font-size:13px; font-weight:600; }
   .mic .grid label span { float:right; font:600 12px Consolas, monospace; color:var(--dim); }
@@ -174,7 +179,8 @@
     <div class="top">
       <button class="btn onbtn" type="button" id="micOn">Mic off</button>
       <button class="btn mute" type="button" id="micMute">Mute</button>
-      <div class="meter" title="Mic level"><i id="micMeter"></i></div>
+      <div class="meter" title="Mic level (yellow line: where the noise gate opens)"><i id="micMeter"></i><b class="gt" id="micGateMark" hidden></b></div>
+      <span class="gateflag" id="micGate" title="Noise gate: the mic only passes sound when someone is talking">GATE CLOSED</span>
       <span class="duckflag" id="micDuck">MUSIC DIPPED</span>
     </div>
     <div class="status small" id="micStatus"></div>
@@ -183,6 +189,7 @@
       <label title="Listens to the room and sets the gain, low cut and music dip by itself"><input type="checkbox" id="micAuto"> <b>Auto</b> (listens and adjusts)</label>
       <label><input type="checkbox" id="micComp"> Compressor (evens out loud and soft)</label>
       <label><input type="checkbox" id="micDuckOn"> Dip the music while someone talks</label>
+      <label title="Keeps the mic silent until someone talks, so an open mic doesn't hum or start to feed back"><input type="checkbox" id="micGateOn"> Noise gate</label>
     </div>
     <div class="row2 small" style="margin-top:8px">
       <span>&#128241; <a href="/listen" target="_blank"><b>Check from the stands</b></a> &mdash; open this on your phone in the seats; it listens and sets the mic's level in the mix.</span>
@@ -206,6 +213,9 @@
       <label>Compressor ratio <span data-for="comp_ratio"></span><input type="range" data-k="comp_ratio" min="1" max="20" step="0.5"></label>
       <label>Music dips by <span data-for="duck_db"></span><input type="range" data-k="duck_db" min="0" max="30" step="1"></label>
       <label>Talking above <span data-for="duck_threshold_db"></span><input type="range" data-k="duck_threshold_db" min="-70" max="-10" step="1"></label>
+      <label class="gatek">Noise gate opens above <span data-for="gate_threshold_db"></span><input type="range" data-k="gate_threshold_db" min="-80" max="-10" step="1"></label>
+      <label class="gatek">Gate stays open for <span data-for="gate_hold_ms"></span><input type="range" data-k="gate_hold_ms" min="50" max="2000" step="50"></label>
+      <label class="gatek">Gate turns the mic down by <span data-for="gate_depth_db"></span><input type="range" data-k="gate_depth_db" min="10" max="80" step="5"></label>
     </div>
     <p class="small" style="margin-top:10px">The mic plays through the speaker tab's output, mixed with the music. Start with the mic
       level low: a mic near the PA speakers will howl (feedback) if it's too loud &mdash; turn the gain or treble down, or move
@@ -499,6 +509,8 @@ function micUnit(k, v) {
   if (k === 'mid_hz') return v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 2 : 0) + ' kHz' : v + ' Hz';
   if (k === 'comp_ratio') return v.toFixed(1) + ':1';
   if (k === 'duck_db') return v ? '-' + v + ' dB' : 'no dip';
+  if (k === 'gate_hold_ms') return v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 2 : 0) + ' s' : v + ' ms';
+  if (k === 'gate_depth_db') return v >= 80 ? 'silent' : '-' + v + ' dB';
   return (v > 0 ? '+' : '') + v + ' dB';
 }
 function micSend(part) { cmd('mic', {mic: part}); }
@@ -508,7 +520,9 @@ function renderMic() {
   $('micOn').classList.toggle('on', !!m.on);
   $('micMute').textContent = m.muted ? 'Muted' : 'Mute';
   $('micMute').classList.toggle('on', !!m.muted);
-  $('micComp').checked = !!m.comp; $('micDuckOn').checked = !!m.duck; $('micAuto').checked = !!m.auto;
+  $('micComp').checked = !!m.comp; $('micDuckOn').checked = !!m.duck; $('micAuto').checked = !!m.auto; $('micGateOn').checked = !!m.gate;
+  [].forEach.call(document.querySelectorAll('#micCard .gatek'), function (l) { l.style.opacity = m.gate ? '' : '.45'; });
+  var gm = $('micGateMark'); gm.hidden = !m.gate; gm.style.left = Math.max(0, Math.min(100, ((m.gate_threshold_db == null ? -50 : m.gate_threshold_db) + 60) / 60 * 100)) + '%';
   [].forEach.call(document.querySelectorAll('#micCard input[data-k]'), function (inp) {
     var k = inp.dataset.k, auto = !!m.auto && AUTO_KEYS.indexOf(k) >= 0;
     var av = auto && AUTOINFO && AUTOINFO[k] != null ? AUTOINFO[k] : null;
@@ -530,6 +544,7 @@ function renderMic() {
           : (!st.speaker_ready ? 'Speaker tab is open but waiting for its "Enable sound" click.' : (st.mic_status || (m.on ? 'Starting the mic…' : 'Mic is off.')));
   $('micStatus').textContent = stx;
   if (!m.on) setMeter(-90, false);
+  $('micGate').classList.toggle('show', !!(m.on && m.gate));
 }
 function renderAuto() {
   var m = st.mic || MIC_DEFAULTS, a = AUTOINFO;
@@ -544,15 +559,17 @@ function renderAuto() {
     (a.feedback_cut_db ? ' &middot; <span class="fb">feedback: gain pulled down ' + a.feedback_cut_db + ' dB</span>' : '');
   $('micAutoKeep').disabled = false;
 }
-function setMeter(db, ducking) {
+function setMeter(db, ducking, gateOpen) {
   var pct = Math.max(0, Math.min(100, (db + 60) / 60 * 100));
   $('micMeter').style.width = pct + '%';
   $('micDuck').classList.toggle('on', !!ducking);
+  var g = $('micGate'); g.classList.toggle('open', !!gateOpen); g.textContent = gateOpen ? 'GATE OPEN' : 'GATE CLOSED';
 }
 $('micOn').addEventListener('click', function () { micSend({on: !(st.mic && st.mic.on)}); });
 $('micMute').addEventListener('click', function () { micSend({muted: !(st.mic && st.mic.muted)}); });
 $('micComp').addEventListener('change', function () { micSend({comp: this.checked}); });
 $('micDuckOn').addEventListener('change', function () { micSend({duck: this.checked}); });
+$('micGateOn').addEventListener('change', function () { micSend({gate: this.checked}); });
 $('micAuto').addEventListener('change', function () { AUTOINFO = null; micSend({auto: this.checked}); });
 $('micAutoKeep').addEventListener('click', function () {
   var a = AUTOINFO; if (!a || !a.ready) return;
@@ -581,7 +598,7 @@ socket.on('listen_status', function (d) {
 });
 socket.on('mic_level', function (d) {
   if (SPEAKER) return;
-  setMeter(d.db, d.ducking);
+  setMeter(d.db, d.ducking, d.gate_open);
   if (d.auto) { var was = AUTOINFO && AUTOINFO.ready; AUTOINFO = d.auto; if (was) renderAutoLive(); else renderMic(); }
 });
 // cheap refresh while auto runs: the readout and the slider positions, not the whole card
@@ -977,9 +994,13 @@ if (SPEAKER) {
     mic.out = ctx.createGain(); mic.out.gain.value = 0;
     mic.meter = ctx.createAnalyser(); mic.meter.fftSize = 1024;
     mic.inGain.connect(mic.lowCut); mic.lowCut.connect(mic.bass); mic.bass.connect(mic.mid); mic.mid.connect(mic.treble);
-    mic.treble.connect(mic.comp); mic.comp.connect(mic.out); mic.out.connect(master);
+    mic.gate = ctx.createGain(); mic.gate.gain.value = 0;   // noise gate: starts closed so a freshly opened mic is silent
+    mic.treble.connect(mic.comp); mic.comp.connect(mic.gate); mic.gate.connect(mic.out); mic.out.connect(master);
     mic.lowCut.connect(mic.meter);                       // level (and talking) measured after the low cut
+    mic.gateMeter = ctx.createAnalyser(); mic.gateMeter.fftSize = 256;   // ~5 ms window, so the gate opens fast
+    mic.lowCut.connect(mic.gateMeter);
     setInterval(micTick, 50);
+    setInterval(gateTick, 10);
     if (ctx.state === 'suspended') ctx.resume();
   }
   function micReport(status) {
@@ -1059,6 +1080,33 @@ if (SPEAKER) {
     }
     micApply();
   };
+  // noise gate: open the instant the mic goes over the threshold, close smoothly after the hold time
+  var gateOpen = false, gateLast = 0, gateBuf = null;
+  function gateTick() {
+    var m = micEff(), now = Date.now();
+    if (!m.gate) {                                       // gate off: mic always passes
+      if (!gateOpen) { gateOpen = true; mic.gate.gain.cancelScheduledValues(ctx.currentTime); mic.gate.gain.setTargetAtTime(1, ctx.currentTime, 0.01); }
+      return;
+    }
+    if (!micSrc) {                                       // no mic yet: closed, so turning it on starts silent
+      if (gateOpen) { gateOpen = false; mic.gate.gain.cancelScheduledValues(ctx.currentTime); mic.gate.gain.setTargetAtTime(0, ctx.currentTime, 0.01); }
+      return;
+    }
+    if (!gateBuf) gateBuf = new Float32Array(mic.gateMeter.fftSize);
+    mic.gateMeter.getFloatTimeDomainData(gateBuf);
+    var pk = 0; for (var i = 0; i < gateBuf.length; i++) { var a = Math.abs(gateBuf[i]); if (a > pk) pk = a; }
+    var db = 20 * Math.log10(pk + 1e-9) - 3;              // peak, roughly matched to the meter's level
+    var thr = m.gate_threshold_db == null ? -50 : m.gate_threshold_db;
+    if (db > thr) gateLast = now;
+    // hysteresis: once open, it takes 4 dB below the threshold (plus the hold) to close
+    var want = db > thr || (gateOpen && (now - gateLast < (m.gate_hold_ms || 500) || db > thr - 4));
+    if (want !== gateOpen) {
+      gateOpen = want;
+      var floor = (m.gate_depth_db || 60) >= 80 ? 0 : dbToGain(-(m.gate_depth_db || 60));
+      mic.gate.gain.cancelScheduledValues(ctx.currentTime);
+      mic.gate.gain.setTargetAtTime(gateOpen ? 1 : floor, ctx.currentTime, gateOpen ? 0.003 : 0.08);   // fast attack, gentle release
+    }
+  }
   // level meter + dipping the music while someone talks
   function micTick() {
     var m = st.mic || {}, db = -90;
@@ -1085,8 +1133,8 @@ if (SPEAKER) {
       duckGain.gain.setTargetAtTime(ducking ? dbToGain(-(m.duck_db || 0)) : 1, ctx.currentTime, ducking ? 0.06 : 0.4);
     }
     if (now - lastSent > 150) {
-      lastSent = now; setMeter(live ? db : -90, ducking);
-      var msg = {db: live ? db : -90, ducking: ducking, talk: live && now - lastVoice < 800};
+      lastSent = now; setMeter(live ? db : -90, ducking, live && gateOpen && m.gate);
+      var msg = {db: live ? db : -90, ducking: ducking, talk: live && now - lastVoice < 800, gate_open: !!(live && gateOpen && m.gate)};
       if (autoOut && (st.mic || {}).auto) { msg.auto = autoOut; renderAutoLive(); }
       socket.emit('mic_level', msg);
     }

@@ -3104,7 +3104,8 @@ def ws_mic_level(d=None):
         db = max(-90.0, min(0.0, float((d or {}).get('db', -90))))
     except (TypeError, ValueError):
         return
-    out = {'db': round(db, 1), 'ducking': bool((d or {}).get('ducking')), 'talk': bool((d or {}).get('talk'))}
+    out = {'db': round(db, 1), 'ducking': bool((d or {}).get('ducking')), 'talk': bool((d or {}).get('talk')),
+           'gate_open': bool((d or {}).get('gate_open'))}
     a = (d or {}).get('auto')
     if isinstance(a, dict):      # what auto mode is doing, for the remotes' readout
         keep = {}
