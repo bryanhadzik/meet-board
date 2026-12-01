@@ -371,8 +371,9 @@ MIC_RANGES = {                      # key: (low, high, default)
     'gate_threshold_db': (-80.0, -10.0, -50.0),  # noise gate: mic stays silent below this
     'gate_hold_ms': (50.0, 2000.0, 500.0),       # stays open this long after the voice drops
     'gate_depth_db': (10.0, 80.0, 60.0),         # how far it turns the mic down when closed
+    'fbs_epoch': (0.0, 1e13, 0.0),               # bumped by "Clear notches"; the speaker tab resets when it changes
 }
-MIC_FLAGS = {'on': False, 'muted': False, 'comp': True, 'duck': True, 'gate': True,
+MIC_FLAGS = {'on': False, 'muted': False, 'comp': True, 'duck': True, 'gate': True, 'fbs': True,
              'auto': False}   # auto: the speaker tab sets gain, low cut and the music dip from the room
 
 

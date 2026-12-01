@@ -3109,6 +3109,10 @@ def ws_mic_level(d=None):
            }
     if 'gate_open' in (d or {}):      # only a speaker tab with the noise gate reports this
         out['gate_open'] = bool(d['gate_open'])
+    fb = (d or {}).get('fbs')
+    if isinstance(fb, list):          # feedback notches the speaker tab has placed
+        out['fbs'] = [{'hz': round(float(n.get('hz', 0))), 'db': round(float(n.get('db', 0)))}
+                      for n in fb[:12] if isinstance(n, dict) and isinstance(n.get('hz'), (int, float))]
     a = (d or {}).get('auto')
     if isinstance(a, dict):      # what auto mode is doing, for the remotes' readout
         keep = {}

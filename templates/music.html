@@ -193,7 +193,10 @@
       <label><input type="checkbox" id="micComp"> Compressor (evens out loud and soft)</label>
       <label><input type="checkbox" id="micDuckOn"> Dip the music while someone talks</label>
       <label title="Keeps the mic silent until someone talks, so an open mic doesn't hum or start to feed back"><input type="checkbox" id="micGateOn"> Noise gate</label>
+      <label title="Hears a howl starting and puts a very narrow cut on that one pitch"><input type="checkbox" id="micFbsOn"> Feedback suppressor</label>
     </div>
+    <div class="small" id="micFbsLine" style="margin-top:6px">Feedback notches: <span id="micFbsList">none yet</span>
+      <button class="btn" type="button" id="micFbsClear" style="font-size:12px;padding:2px 8px;margin-left:6px">Clear notches</button></div>
     <div class="row2 small" style="margin-top:8px">
       <span>&#128241; <a href="/listen" target="_blank"><b>Check from the stands</b></a> &mdash; open this on your phone in the seats; it listens and sets the mic's level in the mix.</span>
       <span id="standsLine" style="font-weight:600">{% if listen_last %}Stands {{ listen_last.at }}: announcer {{ '%+d'|format(listen_last.snr) }} dB over the room{% endif %}</span>
@@ -325,6 +328,7 @@
 
 <script src="{{ url_for('static', filename='socket.io.4.8.3.min.js') }}"></script>
 <script src="{{ url_for('static', filename='mic_auto.js') }}"></script>
+<script src="{{ url_for('static', filename='mic_fbs.js') }}"></script>
 <script>
 (function () {
 "use strict";
@@ -525,7 +529,7 @@ function renderMic() {
   $('micOn').classList.toggle('on', !!m.on);
   $('micMute').textContent = m.muted ? 'Muted' : 'Mute';
   $('micMute').classList.toggle('on', !!m.muted);
-  $('micComp').checked = !!m.comp; $('micDuckOn').checked = !!m.duck; $('micAuto').checked = !!m.auto; $('micGateOn').checked = !!m.gate;
+  $('micComp').checked = !!m.comp; $('micDuckOn').checked = !!m.duck; $('micAuto').checked = !!m.auto; $('micGateOn').checked = !!m.gate; $('micFbsOn').checked = !!m.fbs; $('micFbsLine').style.opacity = m.fbs ? '' : '.45';
   [].forEach.call(document.querySelectorAll('#micCard .gatek'), function (l) { l.style.opacity = m.gate ? '' : '.45'; });
   var gm = $('micGateMark'); gm.hidden = !m.gate; gm.style.left = Math.max(0, Math.min(100, ((m.gate_threshold_db == null ? -50 : m.gate_threshold_db) + 60) / 60 * 100)) + '%';
   [].forEach.call(document.querySelectorAll('#micCard input[data-k]'), function (inp) {
@@ -575,6 +579,12 @@ $('micMute').addEventListener('click', function () { micSend({muted: !(st.mic &&
 $('micComp').addEventListener('change', function () { micSend({comp: this.checked}); });
 $('micDuckOn').addEventListener('change', function () { micSend({duck: this.checked}); });
 $('micGateOn').addEventListener('change', function () { micSend({gate: this.checked}); });
+$('micFbsOn').addEventListener('change', function () { micSend({fbs: this.checked}); });
+$('micFbsClear').addEventListener('click', function () { micSend({fbs_epoch: Date.now()}); renderFbs([]); });
+function renderFbs(list) {
+  $('micFbsList').textContent = !list || !list.length ? 'none yet' : list.slice().sort(function (a, b) { return a.hz - b.hz; }).map(function (n) {
+    return (n.hz >= 1000 ? (n.hz / 1000).toFixed(2) + ' kHz' : n.hz + ' Hz') + ' ' + n.db + ' dB'; }).join(', ');
+}
 $('micAuto').addEventListener('change', function () { AUTOINFO = null; micSend({auto: this.checked}); });
 $('micAutoKeep').addEventListener('click', function () {
   var a = AUTOINFO; if (!a || !a.ready) return;
@@ -604,6 +614,7 @@ socket.on('listen_status', function (d) {
 socket.on('mic_level', function (d) {
   if (SPEAKER) return;
   setMeter(d.db, d.ducking, d.gate_open);
+  if (d.fbs) renderFbs(d.fbs);
   $('micGate').style.opacity = d.gate_open === undefined ? '.35' : '';
   if (d.gate_open === undefined) $('micGate').textContent = 'GATE ? (reload speaker tab)';
   if (d.auto) { var was = AUTOINFO && AUTOINFO.ready; AUTOINFO = d.auto; if (was) renderAutoLive(); else renderMic(); }
@@ -1002,7 +1013,14 @@ if (SPEAKER) {
     mic.meter = ctx.createAnalyser(); mic.meter.fftSize = 1024;
     mic.inGain.connect(mic.lowCut); mic.lowCut.connect(mic.bass); mic.bass.connect(mic.mid); mic.mid.connect(mic.treble);
     mic.gate = ctx.createGain(); mic.gate.gain.value = 0;   // noise gate: starts closed so a freshly opened mic is silent
-    mic.treble.connect(mic.comp); mic.comp.connect(mic.gate); mic.gate.connect(mic.out); mic.out.connect(master);
+    // feedback notches (narrow cuts, placed by the suppressor), then the compressor, gate, and a short safety dip
+    mic.notches = [];
+    var prev = mic.treble;
+    for (var ni = 0; ni < MicFbs.MAX; ni++) { var nf = ctx.createBiquadFilter(); nf.type = 'peaking'; nf.frequency.value = 1000; nf.Q.value = 30; nf.gain.value = 0; prev.connect(nf); prev = nf; mic.notches.push(nf); }
+    mic.fbsDip = ctx.createGain();
+    prev.connect(mic.comp); mic.comp.connect(mic.gate); mic.gate.connect(mic.fbsDip); mic.fbsDip.connect(mic.out); mic.out.connect(master);
+    mic.fbsMeter = ctx.createAnalyser(); mic.fbsMeter.fftSize = 8192; mic.fbsMeter.smoothingTimeConstant = 0;   // ~6 Hz bins
+    prev.connect(mic.fbsMeter);
     mic.lowCut.connect(mic.meter);                       // level (and talking) measured after the low cut
     mic.gateMeter = ctx.createAnalyser(); mic.gateMeter.fftSize = 256;   // ~5 ms window, so the gate opens fast
     mic.lowCut.connect(mic.gateMeter);
@@ -1087,6 +1105,28 @@ if (SPEAKER) {
     }
     micApply();
   };
+  // feedback suppressor: listen after the notches; a new howl gets its own notch, a repeat deepens it
+  var fbs = new MicFbs(), fbsBuf = null, fbsEpoch = null, fbsShown = '', fbsDipNow = 0;
+  function fbsTick(m, live) {
+    if (fbsEpoch !== (m.fbs_epoch || 0)) { fbsEpoch = m.fbs_epoch || 0; fbs.reset(); fbsSet([]); }
+    if (!m.fbs) { if (fbs.notches.length) { fbs.reset(); fbsSet([]); } return; }
+    if (!live || !gateOpen) return;
+    if (!fbsBuf) fbsBuf = new Float32Array(mic.fbsMeter.frequencyBinCount);
+    mic.fbsMeter.getFloatFrequencyData(fbsBuf);
+    var r = fbs.step(fbsBuf, ctx.sampleRate / mic.fbsMeter.fftSize, Date.now());
+    if (r.hit) fbsSet(r.notches);
+    if (r.dip_db !== fbsDipNow) { fbsDipNow = r.dip_db; mic.fbsDip.gain.setTargetAtTime(dbToGain(-fbsDipNow), ctx.currentTime, fbsDipNow ? 0.005 : 0.3); }
+  }
+  function fbsSet(list) {
+    mic.notches.forEach(function (nf, i) {
+      var n = list[i], t = ctx.currentTime;
+      if (n) { nf.frequency.setValueAtTime(n.hz, t); nf.Q.setValueAtTime(n.q || 30, t); nf.gain.setTargetAtTime(n.db, t, 0.005); }
+      else nf.gain.setTargetAtTime(0, t, 0.05);
+    });
+    fbsShown = JSON.stringify(list.map(function (n) { return {hz: n.hz, db: n.db}; }));
+    if (!SPEAKER) return;
+    renderFbs(list);
+  }
   // noise gate: open the instant the mic goes over the threshold, close smoothly after the hold time
   var gateOpen = false, gateLast = 0, gateBuf = null;
   function gateTick() {
@@ -1133,6 +1173,7 @@ if (SPEAKER) {
     } else if (autoWas) { autoWas = false; autoOut = null; AUTOINFO = null; micApply(); }
     m = micEff();
     var now = Date.now(), live = m.on && !m.muted && !!micSrc;
+    fbsTick(m, live);
     if (live && db > (m.duck_threshold_db == null ? -40 : m.duck_threshold_db)) lastVoice = now;
     var want = live && m.duck && now - lastVoice < 800;   // hold the dip through short pauses
     if (want !== ducking) {
@@ -1141,7 +1182,7 @@ if (SPEAKER) {
     }
     if (now - lastSent > 150) {
       lastSent = now; setMeter(live ? db : -90, ducking, live && gateOpen && m.gate);
-      var msg = {db: live ? db : -90, ducking: ducking, talk: live && now - lastVoice < 800, gate_open: !!(live && gateOpen && m.gate)};
+      var msg = {db: live ? db : -90, ducking: ducking, talk: live && now - lastVoice < 800, gate_open: !!(live && gateOpen && m.gate), fbs: JSON.parse(fbsShown || '[]')};
       if (autoOut && (st.mic || {}).auto) { msg.auto = autoOut; renderAutoLive(); }
       socket.emit('mic_level', msg);
     }
