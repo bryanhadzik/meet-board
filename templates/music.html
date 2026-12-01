@@ -124,6 +124,9 @@
 <body>
 {% set active = 'music' %}{% include '_nav.html' %}
 <div class="wrap">
+  <div id="verBanner" hidden style="background:#b3301f;color:#fff;padding:10px 14px;border-radius:8px;margin-bottom:12px;font-weight:600">
+    meet-board was updated - this page is still running the old version. <button class="btn" type="button" onclick="location.reload()" style="margin-left:8px">Reload now</button>
+    {% if speaker %}<span style="font-weight:400"> (then click Enable sound again)</span>{% endif %}</div>
   <h1>Music{% if speaker %} &mdash; speaker{% endif %}</h1>
   <div id="speakerNote"></div>
 
@@ -491,7 +494,9 @@ function progress(pos, dur) {
   $('barI').style.width = dur ? Math.min(100, pos / dur * 100) + '%' : '0';
 }
 
+var PAGE_VERSION = {{ app_version | default('') | tojson }};
 socket.on('music_state', function (d) {
+  if (d.version && PAGE_VERSION && d.version !== PAGE_VERSION) $('verBanner').hidden = false;
   for (var k in d) if (d[k] !== null && d[k] !== undefined) st[k] = d[k];
   if (d.songs) songs = d.songs;
   if (d.warmup) warmup = d.warmup;
@@ -599,6 +604,8 @@ socket.on('listen_status', function (d) {
 socket.on('mic_level', function (d) {
   if (SPEAKER) return;
   setMeter(d.db, d.ducking, d.gate_open);
+  $('micGate').style.opacity = d.gate_open === undefined ? '.35' : '';
+  if (d.gate_open === undefined) $('micGate').textContent = 'GATE ? (reload speaker tab)';
   if (d.auto) { var was = AUTOINFO && AUTOINFO.ready; AUTOINFO = d.auto; if (was) renderAutoLive(); else renderMic(); }
 });
 // cheap refresh while auto runs: the readout and the slider positions, not the whole card

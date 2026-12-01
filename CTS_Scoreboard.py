@@ -1911,6 +1911,7 @@ def _music_state_dict(songs=None, warmup=None):
     d['mic'] = music.mic_merge(settings.get('mic'), {})
     d['mic_devices'] = _mic_runtime['devices']
     d['mic_status'] = _mic_runtime['status']
+    d['version'] = __version__
     return d
 
 
@@ -2939,7 +2940,7 @@ def route_music():
                                  listen_last=dict(_listen_last),
                                  songs=_music_songs(), music_folder=_music_folder(),
                                  warmup=_warmup_songs(), warmup_folder=_warmup_folder(),
-                                 mic_defaults=music.mic_defaults())
+                                 mic_defaults=music.mic_defaults(), app_version=__version__)
 
 @app.route('/music/file/<path:name>')
 def route_music_file(name):
@@ -3105,7 +3106,9 @@ def ws_mic_level(d=None):
     except (TypeError, ValueError):
         return
     out = {'db': round(db, 1), 'ducking': bool((d or {}).get('ducking')), 'talk': bool((d or {}).get('talk')),
-           'gate_open': bool((d or {}).get('gate_open'))}
+           }
+    if 'gate_open' in (d or {}):      # only a speaker tab with the noise gate reports this
+        out['gate_open'] = bool(d['gate_open'])
     a = (d or {}).get('auto')
     if isinstance(a, dict):      # what auto mode is doing, for the remotes' readout
         keep = {}
