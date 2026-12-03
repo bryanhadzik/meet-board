@@ -485,7 +485,10 @@ function renderNow() {
   var n = $('speakerNote');
   if (SPEAKER) { n.innerHTML = st.output === 'wiim' ? '<div class="alert ok">Music is playing on the WiiM; this tab only does the mic and announcements.</div>' : ''; }
   else if (st.output === 'wiim') n.innerHTML = '<div class="alert ' + (/not reachable|could not/.test(st.wiim_status || '') ? 'bad' : 'ok') +
-      '">Music output: WiiM at ' + (st.wiim_host || '?') + (st.wiim_status ? ' &mdash; ' + st.wiim_status : '') + '</div>';
+      '">Music output: WiiM at ' + (st.wiim_host || '?') + (st.wiim_status ? ' &mdash; ' + st.wiim_status : '') + '</div>' +
+      (!st.speaker ? '<div class="alert warn"><strong>No speaker tab open</strong>, so announcements and the mic are off. Open ' +
+        '<a href="/music?speaker=1" target="_blank">/music?speaker=1</a> on the PC wired to the mixer and click Enable sound.</div>'
+      : !st.speaker_ready ? '<div class="alert warn">The speaker tab is open but its sound is not enabled yet &mdash; click <em>Enable sound</em> there (announcements and the mic need it).</div>' : '');
   else if (!st.speaker) n.innerHTML = '<div class="alert warn"><strong>No speaker connected.</strong> Open ' +
       '<a href="/music?speaker=1" target="_blank">/music?speaker=1</a> on the streaming PC and click Enable sound.</div>';
   else if (!st.speaker_ready) n.innerHTML = '<div class="alert warn">The speaker tab is open but its sound is not enabled yet &mdash; ' +
