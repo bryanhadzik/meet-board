@@ -101,6 +101,7 @@ settings = {
     'http_port': 5000,
     'music_output': 'speaker',   # speaker (the /music?speaker=1 tab) | wiim
     'wiim_host': '',             # WiiM streamer address, e.g. 192.168.8.60
+    'wiim_callback': '',         # address[:port] the WiiM uses to reach meet-board; blank = automatic
     'scb_folder': '',            # watch folder for Meet Manager CTS start lists
     'scb_name_style': 'first_last',
     'team_colors': {},           # {code: {name, color, alt}} overrides
@@ -1917,6 +1918,7 @@ def _music_state_dict(songs=None, warmup=None):
     d['version'] = __version__
     d['output'] = 'wiim' if settings.get('music_output') == 'wiim' else 'speaker'
     d['wiim_host'] = settings.get('wiim_host', '')
+    d['wiim_callback'] = settings.get('wiim_callback', '')
     d['wiim_status'] = wiim_player.status_text
     return d
 
@@ -1942,10 +1944,12 @@ def _wiim_state():
             'play_id': music_state.play_id, 'volume': music_state.volume}
 
 def _wiim_file_url(track, mode):
-    host = wiim.local_ip_for(settings.get('wiim_host', ''))
-    port = int(settings.get('http_port', 5000) or 5000)
-    return 'http://%s:%d/%s/file/%s' % (host, port, 'warmup' if mode == 'warmup' else 'music',
-                                        urllib.parse.quote(track))
+    # Automatic works when meet-board runs straight on the PC; behind Docker or
+    # NAT the WiiM needs the address it can actually reach (wiim_callback).
+    base = (settings.get('wiim_callback') or '').strip()
+    if not base:
+        base = '%s:%d' % (wiim.local_ip_for(settings.get('wiim_host', '')), int(settings.get('http_port', 5000) or 5000))
+    return 'http://%s/%s/file/%s' % (base, 'warmup' if mode == 'warmup' else 'music', urllib.parse.quote(track))
 
 def _wiim_progress(position, duration):
     music_state.position, music_state.duration = position, duration
@@ -3270,6 +3274,12 @@ def ws_music_cmd(d=None):
                 flask_socketio.emit('music_error', {'error': 'bad WiiM address'})
                 return
             settings['wiim_host'] = h
+        if 'wiim_callback' in d:
+            cb = re.sub(r'^https?://', '', str(d.get('wiim_callback') or '').strip()).strip('/')[:64]
+            if cb and not re.match(r'^[A-Za-z0-9.\-:\[\]]+$', cb):
+                flask_socketio.emit('music_error', {'error': 'bad meet-board address'})
+                return
+            settings['wiim_callback'] = cb
         if out == 'wiim' and not settings.get('wiim_host'):
             flask_socketio.emit('music_error', {'error': 'enter the WiiM address first'})
             return

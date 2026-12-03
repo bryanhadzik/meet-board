@@ -148,6 +148,7 @@
       <label><input type="radio" name="mout" value="speaker"> Speaker tab (this PC)</label>
       <label><input type="radio" name="mout" value="wiim"> WiiM</label>
       <label class="small">WiiM address <input type="text" id="wiimHost" placeholder="192.168.8.60" size="16" style="padding:5px 8px"></label>
+      <label class="small" title="Only needed when meet-board runs in Docker or behind NAT. Blank = automatic.">meet-board address for the WiiM <input type="text" id="wiimCb" placeholder="automatic" size="16" style="padding:5px 8px"></label>
       <button class="btn" type="button" id="wiimTest">Test</button>
       <span class="small" id="wiimMsg"></span>
     </div>
@@ -495,7 +496,11 @@ function renderOutput() {
   var out = st.output === 'wiim' ? 'wiim' : 'speaker';
   document.querySelectorAll('input[name=mout]').forEach(function (r) { r.checked = r.value === out; });
   if (document.activeElement !== $('wiimHost') && !$('wiimHost').dataset.dirty) $('wiimHost').value = st.wiim_host || '';
+  if (document.activeElement !== $('wiimCb')) $('wiimCb').value = st.wiim_callback || '';
 }
+$('wiimCb').addEventListener('change', function () {
+  cmd('output', {output: st.output === 'wiim' ? 'wiim' : 'speaker', wiim_callback: this.value.trim()});
+});
 document.querySelectorAll('input[name=mout]').forEach(function (r) {
   r.addEventListener('change', function () {
     $('wiimHost').dataset.dirty = '';
