@@ -102,6 +102,7 @@ settings = {
     'music_output': 'speaker',   # speaker (the /music?speaker=1 tab) | wiim
     'wiim_host': '',             # WiiM streamer address, e.g. 192.168.8.60
     'wiim_callback': '',         # address[:port] the WiiM uses to reach meet-board; blank = automatic
+    'wiim_ann_volume': 0.7,      # announcements' volume on the WiiM (0-1)
     'scb_folder': '',            # watch folder for Meet Manager CTS start lists
     'scb_name_style': 'first_last',
     'team_colors': {},           # {code: {name, color, alt}} overrides
@@ -1919,6 +1920,7 @@ def _music_state_dict(songs=None, warmup=None):
     d['output'] = 'wiim' if settings.get('music_output') == 'wiim' else 'speaker'
     d['wiim_host'] = settings.get('wiim_host', '')
     d['wiim_callback'] = settings.get('wiim_callback', '')
+    d['wiim_ann_volume'] = settings.get('wiim_ann_volume', 0.7)
     d['wiim_status'] = wiim_player.status_text
     return d
 
@@ -1943,13 +1945,16 @@ def _wiim_state():
     return {'track': music_state.track, 'mode': music_state.mode, 'status': music_state.status,
             'play_id': music_state.play_id, 'volume': music_state.volume}
 
-def _wiim_file_url(track, mode):
+def _wiim_base():
     # Automatic works when meet-board runs straight on the PC; behind Docker or
     # NAT the WiiM needs the address it can actually reach (wiim_callback).
     base = (settings.get('wiim_callback') or '').strip()
     if not base:
         base = '%s:%d' % (wiim.local_ip_for(settings.get('wiim_host', '')), int(settings.get('http_port', 5000) or 5000))
-    return 'http://%s/%s/file/%s' % (base, 'warmup' if mode == 'warmup' else 'music', urllib.parse.quote(track))
+    return 'http://' + base
+
+def _wiim_file_url(track, mode):
+    return '%s/%s/file/%s' % (_wiim_base(), 'warmup' if mode == 'warmup' else 'music', urllib.parse.quote(track))
 
 def _wiim_progress(position, duration):
     music_state.position, music_state.duration = position, duration
@@ -1965,7 +1970,17 @@ def _wiim_ended(track):
 def _wiim_status(text):
     socketio.emit('music_state', _music_state_dict(), namespace='/music')
 
-wiim_player = wiim.WiimPlayer(_wiim_state, _wiim_file_url, _wiim_progress, _wiim_ended, _wiim_status)
+def _wiim_ann_done(ann_id):
+    _ann_seqs.pop(ann_id, None)
+    pl = _ann.get('playing')
+    if pl and pl.get('id') == ann_id:
+        _ann['playing'] = None
+        _ann_broadcast()
+
+_ann_seqs = {}     # announcement id -> clip names, served joined as one mp3 to the WiiM
+
+wiim_player = wiim.WiimPlayer(_wiim_state, _wiim_file_url, _wiim_progress, _wiim_ended, _wiim_status,
+                              on_announce_done=_wiim_ann_done)
 
 def _music_output_wiim():
     return settings.get('music_output') == 'wiim' and bool((settings.get('wiim_host') or '').strip())
@@ -2521,7 +2536,7 @@ def _ann_view():
     a = _ann_settings()
     key = _ann_target()
     out = {'auto': bool(a.get('auto')), 'delay': a.get('delay', 5), 'when': a.get('when', 'end'), 'volume': a.get('volume', 100), 'target': None, 'last': None,
-           'speaker': bool(music_state.speaker_sid), 'clips': len(announce.clips_on_disk(_ann_folder())),
+           'speaker': bool(music_state.speaker_sid) or _music_output_wiim(), 'clips': len(announce.clips_on_disk(_ann_folder())),
            'clips_total': len(announce.clip_script()), 'pending': bool(_ann['timer'])}
     pl = _ann.get('playing')
     if pl and time.time() < pl['until']:     # still being said: keep it up until it's finished
@@ -2569,17 +2584,60 @@ def on_announce_stream_state(d):
     socketio.start_background_task(stream_mute.announce_changed, playing)
 
 
+def _ann_send(items, text):
+    """Play an announcement on the music output: the speaker tab, or the WiiM.
+    The WiiM can only play recorded clips (the speaker tab can also speak missing ones)."""
+    if _music_output_wiim():
+        names = [it['url'].rsplit('/', 1)[-1][:-4] for it in items if it.get('url')]
+        if not names:
+            return 'no recorded clips for this announcement (the WiiM cannot speak text)'
+        if len(names) < len(items):
+            print('WiiM announcement: %d of %d pieces have no recorded clip and are skipped' % (len(items) - len(names), len(items)))
+        _ann_seqs[_ann['seq']] = names
+        wiim_player.announce(_ann['seq'], '%s/announce/seq/%d.mp3' % (_wiim_base(), _ann['seq']))
+        return None
+    if not music_state.speaker_sid:
+        return 'no speaker tab open (/music?speaker=1 on the pool PC)'
+    socketio.emit('announce_play', {'id': _ann['seq'], 'items': items, 'text': text},
+                  namespace='/music', to=music_state.speaker_sid)
+    return None
+
+
+def _mp3_frames(path):
+    """An mp3's audio frames without its ID3 tags, so several clips join into one playable file."""
+    with open(path, 'rb') as f:
+        b = f.read()
+    if b[:3] == b'ID3' and len(b) > 10:
+        size = (b[6] << 21) | (b[7] << 14) | (b[8] << 7) | b[9]
+        b = b[10 + size + (10 if b[5] & 0x10 else 0):]
+    if len(b) > 128 and b[-128:-125] == b'TAG':
+        b = b[:-128]
+    return b
+
+
+@app.route('/announce/seq/<int:ann_id>.mp3')
+def route_announce_seq(ann_id):
+    names = _ann_seqs.get(ann_id)
+    if not names:
+        return flask.abort(404)
+    folder = _ann_folder()
+    have = announce.clips_on_disk(folder)
+    data = b''.join(_mp3_frames(os.path.join(folder, n + '.mp3')) for n in names if n in have)
+    return flask.Response(data, mimetype='audio/mpeg', headers={'Cache-Control': 'no-store'})
+
+
 def _ann_play_extra(clip):
     x = next((x for x in announce.EXTRAS if x[0] == clip), None)
     if not x:
         return 'unknown announcement'
-    if not music_state.speaker_sid:
+    if not music_state.speaker_sid and not _music_output_wiim():
         return 'no speaker tab open (/music?speaker=1 on the pool PC)'
     k, label, text = x
     _ann['seq'] += 1
     item = {'url': '/announce/clip/%s.mp3' % k, 'say': text} if k in announce.clips_on_disk(_ann_folder()) else {'say': text}
-    socketio.emit('announce_play', {'id': _ann['seq'], 'items': [item], 'text': text},
-                  namespace='/music', to=music_state.speaker_sid)
+    err = _ann_send([item], text)
+    if err:
+        return err
     _ann_to_stream([item])
     _ann['now'] = {'title': label, 'text': text}
     _ann['at'] = time.time()
@@ -2620,13 +2678,14 @@ def _ann_test(on):
 def _ann_test_one():
     """Sound check: say one announcement once on the speakers - the meet's first heat as it would really be
     announced (the plain test line when no meet is loaded). Nothing is marked announced."""
-    if not music_state.speaker_sid:
+    if not music_state.speaker_sid and not _music_output_wiim():
         return 'no speaker tab open (/music?speaker=1 on the pool PC)', ''
     lst = _ann_test_list()
     x = lst[1] if _ann_order() and len(lst) > 1 else lst[0]     # [1] is the first heat when a meet is loaded
     _ann['seq'] += 1
-    socketio.emit('announce_play', {'id': _ann['seq'], 'items': x['items'], 'text': x['text']},
-                  namespace='/music', to=music_state.speaker_sid)
+    err = _ann_send(x['items'], x['text'])
+    if err:
+        return err, ''
     print('Test announcement: %s' % x['text'])
     return None, x['text']
 
@@ -2664,15 +2723,16 @@ def on_announce_done(d):
 def _ann_play(key, why='button'):
     if not key:
         return 'nothing left to announce'
-    if not music_state.speaker_sid:
+    if not music_state.speaker_sid and not _music_output_wiim():
         return 'no speaker tab open (/music?speaker=1 on the pool PC)'
     pieces, meta = _ann_pieces(key)
     _ann['seq'] += 1
     have = announce.clips_on_disk(_ann_folder())
     items = [{'url': '/announce/clip/%s.mp3' % p['clip'], 'say': p['say']} if p['clip'] in have else {'say': p['say']}
              for p in pieces]
-    socketio.emit('announce_play', {'id': _ann['seq'], 'items': items, 'text': announce.text_of(pieces)},
-                  namespace='/music', to=music_state.speaker_sid)
+    err = _ann_send(items, announce.text_of(pieces))
+    if err:
+        return err
     _ann_to_stream(items)
     _ann['announced'].add(key)
     _ann['last'] = key
@@ -3280,6 +3340,16 @@ def ws_music_cmd(d=None):
                 flask_socketio.emit('music_error', {'error': 'bad meet-board address'})
                 return
             settings['wiim_callback'] = cb
+        if 'wiim_ann_volume' in d:
+            try:
+                settings['wiim_ann_volume'] = max(0.0, min(1.0, float(d['wiim_ann_volume'])))
+            except (TypeError, ValueError):
+                pass
+            wiim_player.ann_volume = settings['wiim_ann_volume']
+            if 'output' not in d:
+                save_settings()
+                _music_broadcast()
+                return
         if out == 'wiim' and not settings.get('wiim_host'):
             flask_socketio.emit('music_error', {'error': 'enter the WiiM address first'})
             return
@@ -4906,6 +4976,7 @@ def main():
         obs.start()   # connects in the background; retries every 5 s until OBS is up
         socketio.start_background_task(target=stream_mute_worker)
         socketio.start_background_task(target=blackout_worker)
+        wiim_player.ann_volume = float(settings.get('wiim_ann_volume', 0.7) or 0)
         wiim_player.configure(_music_output_wiim(), settings.get('wiim_host', ''))
         socketio.run(app, host="0.0.0.0", port=port, allow_unsafe_werkzeug=True)
     except:

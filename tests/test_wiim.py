@@ -100,3 +100,49 @@ def test_target_volume():
     assert wiim.target_volume(0.8, False) == 80
     assert wiim.target_volume(1.5, False) == 100
     assert wiim.target_volume(1.0, True) == 35
+
+
+def test_announcement_pauses_music_and_resumes_where_it_was():
+    p, st, fake, ev = make()
+    done = []
+    p.on_announce_done = done.append
+    st.update(track='a.mp3', status='playing', play_id=1); p.step()
+    fake.pos = 42.0
+    seeks = []
+    fake.seek = lambda s: seeks.append(s)
+    polls = {'n': 0}
+    real_status = fake.status
+
+    def status():
+        # the announcement plays for a few polls, then stops
+        if fake.log and fake.log[-1][0] == 'play' and 'announce' in fake.log[-1][1]:
+            polls['n'] += 1
+            if polls['n'] > 3:
+                fake.state = 'stop'
+        return real_status()
+    fake.status = status
+    p.announce(7, 'http://pc:5000/announce/seq/7.mp3')
+    fake.log.clear(); p.step()
+    plays = [x[1] for x in fake.log if x[0] == 'play']
+    assert plays == ['http://pc:5000/announce/seq/7.mp3', 'http://pc:5000/manual/file/a.mp3']
+    assert done == [7]
+    assert seeks == [42.0]
+    assert fake.vol == 80 and p._applied['status'] == 'playing'
+
+
+def test_announcement_with_no_music_leaves_it_stopped():
+    p, st, fake, ev = make()
+    done = []
+    p.on_announce_done = done.append
+    real_status = fake.status
+
+    def status():                  # plays for one poll, then ends
+        r = real_status()
+        if fake.state == 'play':
+            fake.state = 'stop'
+        return r
+    fake.status = status
+    p.announce(3, 'http://pc/announce/seq/3.mp3')
+    p.step()
+    assert done == [3]
+    assert [x[0] for x in fake.log].count('play') == 1

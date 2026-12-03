@@ -75,6 +75,9 @@ class WiimClient:
     def stop(self):
         return self._get('setPlayerCmd:stop')
 
+    def seek(self, secs):
+        return self._get('setPlayerCmd:seek:%d' % max(0, int(secs)))
+
     def set_volume(self, vol):
         return self._get('setPlayerCmd:vol:%d' % max(0, min(100, int(round(vol)))))
 
@@ -114,7 +117,8 @@ class WiimPlayer:
     on_progress(position, duration) / on_ended(track) / on_status(text)
     """
 
-    def __init__(self, get_state, file_url, on_progress, on_ended, on_status, sleep=time.sleep):
+    def __init__(self, get_state, file_url, on_progress, on_ended, on_status, sleep=time.sleep,
+                 on_announce_done=None):
         self.get_state = get_state
         self.file_url = file_url
         self.on_progress = on_progress
@@ -130,6 +134,10 @@ class WiimPlayer:
         self._started_at = 0.0
         self.status_text = ''
         self._thread = None
+        self.on_announce_done = on_announce_done or (lambda ann_id: None)
+        self.ann_volume = 0.7           # announcements' own WiiM volume (0-1)
+        self._ann_queue = []            # [(id, url)]
+        self._lock = threading.Lock()
 
     # -- control ---------------------------------------------------------
     def configure(self, enabled, host):
@@ -150,6 +158,12 @@ class WiimPlayer:
         if on != self.ducking:
             self.ducking = on
             self.wake()
+
+    def announce(self, ann_id, url):
+        """Play an announcement now. Music pauses and picks up where it was afterwards."""
+        with self._lock:
+            self._ann_queue.append((ann_id, url))
+        self.wake()
 
     def wake(self):
         self._wake.set()
@@ -196,9 +210,70 @@ class WiimPlayer:
                 self._applied['vol'] = None
                 self._set_status('WiiM not reachable (%s)' % self.host)
 
+    def _announce_now(self, c, ann_id, url):
+        """Play one announcement, then put the music back the way it was."""
+        a = self._applied
+        resume = None
+        if a['status'] in ('playing', 'paused'):
+            try:
+                s = c.status()
+                resume = (a['play_id'], a['status'], s['position'])
+            except Exception:           # noqa: BLE001
+                resume = (a['play_id'], a['status'], 0.0)
+            if a['status'] == 'playing':
+                self._fade(c, a['vol'], 0)
+        self._set_status('Announcing on WiiM')
+        c.set_volume(target_volume(self.ann_volume, False))
+        c.play(url)
+        t0, seen = time.time(), False
+        while time.time() - t0 < 90:
+            self.sleep(0.4)
+            s = c.status()
+            if s['status'] == 'play':
+                seen = True
+            elif s['status'] in ('stop', 'none') and (seen or time.time() - t0 > 15):
+                break
+        self.on_announce_done(ann_id)
+        a['vol'] = None
+        if resume:
+            pid, status, pos = resume
+            st = self.get_state()
+            if st.get('play_id') == pid and st.get('status') in ('playing', 'paused') and st.get('track'):
+                # same song still current: reload it and jump back to where it was
+                c.set_volume(0)
+                c.play(self.file_url(st['track'], st.get('mode')))
+                for _ in range(40):
+                    self.sleep(0.25)
+                    if c.status()['status'] == 'play':
+                        break
+                if pos > 1:
+                    c.seek(pos)
+                self._seen_play = False
+                self._started_at = time.time()
+                if st.get('status') == 'paused':
+                    c.pause()
+                    a['status'] = 'paused'
+                else:
+                    want = target_volume(st.get('volume'), self.ducking)
+                    self._fade(c, 0, want)
+                    a['status'], a['vol'] = 'playing', want
+                return
+        # nothing to pick back up (or the operator changed songs meanwhile): the WiiM
+        # is stopped now, and the normal sync starts whatever should be playing
+        st = self.get_state()
+        a['status'] = 'stopped'
+        a['play_id'] = st.get('play_id') if st.get('status') == 'stopped' else None
+        self._seen_play = False
+
     def step(self):
         """One sync pass: push state changes to the WiiM, then read its progress."""
         c = self._client()
+        with self._lock:
+            ann = self._ann_queue.pop(0) if self._ann_queue else None
+        if ann:
+            self._announce_now(c, *ann)
+            if self._ann_queue:
+                self.wake()
         st = self.get_state()
         a = self._applied
         want_vol = target_volume(st.get('volume'), self.ducking)

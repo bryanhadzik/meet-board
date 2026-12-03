@@ -152,8 +152,12 @@
       <button class="btn" type="button" id="wiimTest">Test</button>
       <span class="small" id="wiimMsg"></span>
     </div>
-    <div class="small" style="margin-top:6px">WiiM: the songs stream from meet-board to the WiiM over the network, so it must be on the same network as this PC.
-      The mic and announcements stay on the speaker tab. The WiiM's music still dips while the mic is talking.</div>
+    <div id="wiimAnnRow" style="margin-top:8px" hidden>
+      <label class="vol">Announcement volume on the WiiM <input type="range" id="wiimAnnVol" min="0" max="100" value="70"> <span id="wiimAnnVolT">70%</span></label>
+    </div>
+    <div class="small" style="margin-top:6px">WiiM: the songs and announcements stream from meet-board to the WiiM over the network.
+      An announcement pauses the music, then the song carries on where it was. The mic stays on the speaker tab; the WiiM's music still dips while it is talking.
+      Only recorded announcement clips play on the WiiM (missing pieces are skipped).</div>
   </div>
 
   <h2>Announcements</h2>
@@ -486,9 +490,9 @@ function renderNow() {
   if (SPEAKER) { n.innerHTML = st.output === 'wiim' ? '<div class="alert ok">Music is playing on the WiiM; this tab only does the mic and announcements.</div>' : ''; }
   else if (st.output === 'wiim') n.innerHTML = '<div class="alert ' + (/not reachable|could not/.test(st.wiim_status || '') ? 'bad' : 'ok') +
       '">Music output: WiiM at ' + (st.wiim_host || '?') + (st.wiim_status ? ' &mdash; ' + st.wiim_status : '') + '</div>' +
-      (!st.speaker ? '<div class="alert warn"><strong>No speaker tab open</strong>, so announcements and the mic are off. Open ' +
+      (!st.speaker ? '<div class="alert warn"><strong>No speaker tab open</strong>, so the mic is off. Open ' +
         '<a href="/music?speaker=1" target="_blank">/music?speaker=1</a> on the PC wired to the mixer and click Enable sound.</div>'
-      : !st.speaker_ready ? '<div class="alert warn">The speaker tab is open but its sound is not enabled yet &mdash; click <em>Enable sound</em> there (announcements and the mic need it).</div>' : '');
+      : !st.speaker_ready ? '<div class="alert warn">The speaker tab is open but its sound is not enabled yet &mdash; click <em>Enable sound</em> there (the mic needs it).</div>' : '');
   else if (!st.speaker) n.innerHTML = '<div class="alert warn"><strong>No speaker connected.</strong> Open ' +
       '<a href="/music?speaker=1" target="_blank">/music?speaker=1</a> on the streaming PC and click Enable sound.</div>';
   else if (!st.speaker_ready) n.innerHTML = '<div class="alert warn">The speaker tab is open but its sound is not enabled yet &mdash; ' +
@@ -500,7 +504,13 @@ function renderOutput() {
   document.querySelectorAll('input[name=mout]').forEach(function (r) { r.checked = r.value === out; });
   if (document.activeElement !== $('wiimHost') && !$('wiimHost').dataset.dirty) $('wiimHost').value = st.wiim_host || '';
   if (document.activeElement !== $('wiimCb')) $('wiimCb').value = st.wiim_callback || '';
+  $('wiimAnnRow').hidden = out !== 'wiim';
+  var av = Math.round((st.wiim_ann_volume == null ? 0.7 : st.wiim_ann_volume) * 100);
+  if (document.activeElement !== $('wiimAnnVol')) $('wiimAnnVol').value = av;
+  $('wiimAnnVolT').textContent = av + '%';
 }
+$('wiimAnnVol').addEventListener('input', function () { $('wiimAnnVolT').textContent = this.value + '%'; });
+$('wiimAnnVol').addEventListener('change', function () { cmd('output', {wiim_ann_volume: this.value / 100}); });
 $('wiimCb').addEventListener('change', function () {
   cmd('output', {output: st.output === 'wiim' ? 'wiim' : 'speaker', wiim_callback: this.value.trim()});
 });
