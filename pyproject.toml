@@ -46,6 +46,7 @@ only-include = [
     "cts_signal.py",
     "music.py",
     "music_mute.py",
+    "wiim.py",
     "stream_chapters.py",
     "console_log.py",
     "video_timing.py",

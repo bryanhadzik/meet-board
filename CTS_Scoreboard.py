@@ -39,6 +39,7 @@ import updater
 import obs_client
 import music
 import music_mute
+import wiim
 import blackout as blackout_mod
 import stream_chapters
 import console_log
@@ -98,6 +99,8 @@ settings = {
     'std_desc_overrides': {},
     # meet-board additions
     'http_port': 5000,
+    'music_output': 'speaker',   # speaker (the /music?speaker=1 tab) | wiim
+    'wiim_host': '',             # WiiM streamer address, e.g. 192.168.8.60
     'scb_folder': '',            # watch folder for Meet Manager CTS start lists
     'scb_name_style': 'first_last',
     'team_colors': {},           # {code: {name, color, alt}} overrides
@@ -1912,6 +1915,9 @@ def _music_state_dict(songs=None, warmup=None):
     d['mic_devices'] = _mic_runtime['devices']
     d['mic_status'] = _mic_runtime['status']
     d['version'] = __version__
+    d['output'] = 'wiim' if settings.get('music_output') == 'wiim' else 'speaker'
+    d['wiim_host'] = settings.get('wiim_host', '')
+    d['wiim_status'] = wiim_player.status_text
     return d
 
 
@@ -1931,7 +1937,38 @@ def _music_mute_status():
     return 'stopped' if song and song.get('stream_ok') else 'playing'
 
 
+def _wiim_state():
+    return {'track': music_state.track, 'mode': music_state.mode, 'status': music_state.status,
+            'play_id': music_state.play_id, 'volume': music_state.volume}
+
+def _wiim_file_url(track, mode):
+    host = wiim.local_ip_for(settings.get('wiim_host', ''))
+    port = int(settings.get('http_port', 5000) or 5000)
+    return 'http://%s:%d/%s/file/%s' % (host, port, 'warmup' if mode == 'warmup' else 'music',
+                                        urllib.parse.quote(track))
+
+def _wiim_progress(position, duration):
+    music_state.position, music_state.duration = position, duration
+    socketio.emit('music_progress', {'position': position, 'duration': duration, 'track': music_state.track},
+                  namespace='/music')
+
+def _wiim_ended(track):
+    if music_state.report({'ended': True, 'track': track}):
+        if music_state.mode == 'warmup':
+            music_state.advance(_warmup_files())
+        _music_broadcast()
+
+def _wiim_status(text):
+    socketio.emit('music_state', _music_state_dict(), namespace='/music')
+
+wiim_player = wiim.WiimPlayer(_wiim_state, _wiim_file_url, _wiim_progress, _wiim_ended, _wiim_status)
+
+def _music_output_wiim():
+    return settings.get('music_output') == 'wiim' and bool((settings.get('wiim_host') or '').strip())
+
+
 def _music_broadcast(include_songs=False):
+    wiim_player.wake()
     # Tell OBS first (muting must not lag the song), off the socket handler thread
     key = (music_state.status, music_state.track)
     if key != _music_last_status[0]:
@@ -3125,6 +3162,7 @@ def ws_mic_level(d=None):
                 keep[k] = round(float(v), 1)
         keep['ready'] = bool(a.get('ready'))
         out['auto'] = keep
+    wiim_player.set_ducking(out['ducking'])          # the WiiM's music dips under the mic too
     socketio.emit('mic_level', out, namespace='/music', skip_sid=flask.request.sid)
 
 # Phone in the stands (/listen): what it hears, shown on the Music pages
@@ -3192,7 +3230,7 @@ def route_listen():
 
 @socketio.on('speaker_report', namespace='/music')
 def ws_music_report(d=None):
-    if flask.request.sid != music_state.speaker_sid:
+    if flask.request.sid != music_state.speaker_sid or _music_output_wiim():
         return
     ended = music_state.report(d or {})
     # Learn a song's length from the player when its tags don't say
@@ -3223,6 +3261,29 @@ def ws_music_cmd(d=None):
     elif action == 'warmup_stop':
         music_state.stop_warmup()
         err = None
+    elif action == 'output':
+        out = 'wiim' if d.get('output') == 'wiim' else 'speaker'
+        if 'wiim_host' in d:
+            h = str(d.get('wiim_host') or '').strip()
+            h = re.sub(r'^https?://', '', h).strip('/')[:64]
+            if h and not re.match(r'^[A-Za-z0-9.\-:\[\]]+$', h):
+                flask_socketio.emit('music_error', {'error': 'bad WiiM address'})
+                return
+            settings['wiim_host'] = h
+        if out == 'wiim' and not settings.get('wiim_host'):
+            flask_socketio.emit('music_error', {'error': 'enter the WiiM address first'})
+            return
+        settings['music_output'] = out
+        save_settings()
+        wiim_player.configure(_music_output_wiim(), settings.get('wiim_host', ''))
+        err = None
+    elif action == 'wiim_test':
+        try:
+            name = wiim.WiimClient(str(d.get('wiim_host') or settings.get('wiim_host') or '')).name()
+            flask_socketio.emit('wiim_test', {'ok': True, 'name': name})
+        except Exception as e:
+            flask_socketio.emit('wiim_test', {'ok': False, 'error': str(e)[:200]})
+        return
     elif action == 'mic':
         settings['mic'] = music.mic_merge(settings.get('mic'), d.get('mic') if isinstance(d.get('mic'), dict) else {})
         save_settings()
@@ -4835,6 +4896,7 @@ def main():
         obs.start()   # connects in the background; retries every 5 s until OBS is up
         socketio.start_background_task(target=stream_mute_worker)
         socketio.start_background_task(target=blackout_worker)
+        wiim_player.configure(_music_output_wiim(), settings.get('wiim_host', ''))
         socketio.run(app, host="0.0.0.0", port=port, allow_unsafe_werkzeug=True)
     except:
         traceback.print_exc()

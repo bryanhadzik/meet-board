@@ -142,6 +142,19 @@
     </div>
   </div>
 
+  <div class="card" id="outCard" style="margin-top:12px">
+    <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center">
+      <strong>Music plays on</strong>
+      <label><input type="radio" name="mout" value="speaker"> Speaker tab (this PC)</label>
+      <label><input type="radio" name="mout" value="wiim"> WiiM</label>
+      <label class="small">WiiM address <input type="text" id="wiimHost" placeholder="192.168.8.60" size="16" style="padding:5px 8px"></label>
+      <button class="btn" type="button" id="wiimTest">Test</button>
+      <span class="small" id="wiimMsg"></span>
+    </div>
+    <div class="small" style="margin-top:6px">WiiM: the songs stream from meet-board to the WiiM over the network, so it must be on the same network as this PC.
+      The mic and announcements stay on the speaker tab. The WiiM's music still dips while the mic is talking.</div>
+  </div>
+
   <h2>Announcements</h2>
   <div class="card" id="annCard">
     <div class="ann">
@@ -469,13 +482,38 @@ function renderNow() {
   $('volT').textContent = Math.round(st.volume * 100) + '%';
   progress(st.position, st.duration);
   var n = $('speakerNote');
-  if (SPEAKER) { n.innerHTML = ''; }
+  if (SPEAKER) { n.innerHTML = st.output === 'wiim' ? '<div class="alert ok">Music is playing on the WiiM; this tab only does the mic and announcements.</div>' : ''; }
+  else if (st.output === 'wiim') n.innerHTML = '<div class="alert ' + (/not reachable|could not/.test(st.wiim_status || '') ? 'bad' : 'ok') +
+      '">Music output: WiiM at ' + (st.wiim_host || '?') + (st.wiim_status ? ' &mdash; ' + st.wiim_status : '') + '</div>';
   else if (!st.speaker) n.innerHTML = '<div class="alert warn"><strong>No speaker connected.</strong> Open ' +
       '<a href="/music?speaker=1" target="_blank">/music?speaker=1</a> on the streaming PC and click Enable sound.</div>';
   else if (!st.speaker_ready) n.innerHTML = '<div class="alert warn">The speaker tab is open but its sound is not enabled yet &mdash; ' +
       'click <em>Enable sound</em> on the streaming PC.</div>';
   else n.innerHTML = '<div class="alert ok">Speaker ready on the streaming PC.</div>';
 }
+function renderOutput() {
+  var out = st.output === 'wiim' ? 'wiim' : 'speaker';
+  document.querySelectorAll('input[name=mout]').forEach(function (r) { r.checked = r.value === out; });
+  if (document.activeElement !== $('wiimHost') && !$('wiimHost').dataset.dirty) $('wiimHost').value = st.wiim_host || '';
+}
+document.querySelectorAll('input[name=mout]').forEach(function (r) {
+  r.addEventListener('change', function () {
+    $('wiimHost').dataset.dirty = '';
+    cmd('output', {output: this.value, wiim_host: $('wiimHost').value.trim()});
+  });
+});
+$('wiimHost').addEventListener('input', function () { this.dataset.dirty = '1'; });
+$('wiimHost').addEventListener('change', function () {
+  this.dataset.dirty = '';
+  cmd('output', {output: st.output === 'wiim' ? 'wiim' : 'speaker', wiim_host: this.value.trim()});
+});
+$('wiimTest').addEventListener('click', function () {
+  $('wiimMsg').textContent = 'Checking...';
+  cmd('wiim_test', {wiim_host: $('wiimHost').value.trim()});
+});
+socket.on('wiim_test', function (d) {
+  $('wiimMsg').textContent = d.ok ? 'Found ' + d.name : 'No WiiM there (' + d.error + ')';
+});
 function renderMute() {
   var m = st.stream_mute, b = $('smute');
   if (!b) return;
@@ -504,7 +542,7 @@ socket.on('music_state', function (d) {
   for (var k in d) if (d[k] !== null && d[k] !== undefined) st[k] = d[k];
   if (d.songs) songs = d.songs;
   if (d.warmup) warmup = d.warmup;
-  renderSongs(); renderWarmup(); renderNow(); renderMute(); renderMic();
+  renderSongs(); renderWarmup(); renderNow(); renderMute(); renderMic(); renderOutput();
   if (SPEAKER) { follow(); micFollow(); }
 });
 
@@ -1227,6 +1265,12 @@ if (SPEAKER) {
   var audible = function () { return !player.paused && !!player.getAttribute('src') && gain > 0; };
   follow = function () {
     if (!ready) return;
+    if (st.output === 'wiim') {                        // the WiiM has the music; this tab keeps the mic
+      loadedPlay = -1;                                 // switching back restarts the current song here
+      if (audible()) fade('stop', 0, unload);
+      else if (fadeKind !== 'stop') unload();
+      return;
+    }
     applyVol();                                        // the volume slider
     if (st.status === 'stopped') {
       if (audible()) fade('stop', 0, unload);
