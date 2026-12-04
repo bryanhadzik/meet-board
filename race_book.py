@@ -195,7 +195,8 @@ class RaceBook:
     def near_end_estimate(self):
         """Race clock (s) when the last swimmer still in the water should have near_yards to go, or None when
         it can't be told. From each lane's splits (pace of its laps after the first 50; the first 50 alone,
-        plus a little for the dive) or, before any split, its seed time."""
+        plus a little for the dive) or, before any split, its seed time (NT: the heat's slowest seed, or 0.85 s a
+        yard if that's slower)."""
         try:
             dist = int(float(self.s.get('event_distance') or 0))
         except (TypeError, ValueError):
@@ -204,6 +205,10 @@ class RaceBook:
             return None
         target = dist - self.near_yards
         est = []
+        # an NT swimmer (no seed): the slower of the heat's slowest seed and a typical time for the distance
+        # (0.85 s a yard; the same rule as MeetDeck's timeline) - one NT lane mustn't hold the call to the finish
+        seeds = [secs(self.s.get('lane_seed_time%d' % i)) for i in range(1, 11)]
+        nt_time = max([x for x in seeds if x] + [dist * 0.85])
         for i in range(1, 11):
             if not (str(self.s.get('lane_name%d' % i) or '').strip() or str(self.s.get('lane_team%d' % i) or '').strip()):
                 continue                                   # empty lane
@@ -219,9 +224,7 @@ class RaceBook:
                         else sp[0] / self.split_yards * 1.08)   # first 50 has the dive: later laps are slower
                 est.append(sp[-1] + (target - done) * pace)
             else:
-                seed = secs(self.s.get('lane_seed_time%d' % i))
-                if not seed:
-                    return None                            # a swimmer we can't estimate: wait for the finish
+                seed = secs(self.s.get('lane_seed_time%d' % i)) or nt_time
                 est.append(seed * target / dist)
         return max(est) if est else None
 

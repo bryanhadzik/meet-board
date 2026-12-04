@@ -212,3 +212,22 @@ def test_near_end_from_splits_and_seeds():
     assert fired == [('9', '1')]
     go(book, '%.1f' % (est + 1))
     assert len(fired) == 1                                          # once per race
+
+
+def test_near_end_with_nt_swimmers():
+    """An NT swimmer (no seed) used to hold the call until the finish; now it counts as the slowest seed in the heat
+    (or 0.85 s a yard if that's slower)."""
+    book = RaceBook()
+    fired = []
+    book.on_near_end = lambda e, h: fired.append((e, h))
+    book.near_yards = 5
+    u = heat(3, {3: 'Nt Swimmer', 4: 'Ava', 5: 'Mia'}, dist=200)
+    u.update(lane_seed_time4='3:32.04', lane_seed_time5='3:47.84')       # lane 3 has no seed
+    book.feed(u)
+    start(book, [3, 4, 5])
+    assert abs(book.near_end_estimate() - 227.84 * 195 / 200) < 0.01      # NT counts as the slowest seed
+    u = heat(7, {2: 'A', 3: 'B'}, dist=50)                                # all NT: 0.85 s a yard
+    b2 = RaceBook(); b2.near_yards = 5
+    b2.feed(u)
+    start(b2, [2, 3])
+    assert abs(b2.near_end_estimate() - 50 * 0.85 * 45 / 50) < 0.01
