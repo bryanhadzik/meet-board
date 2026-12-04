@@ -228,7 +228,7 @@ $("#file").onchange = () => {
 };
 function fillSrc() {
   const sel = $("#src"), cur = sel.value, ok = (S.recent || []).filter(c => c.ok);
-  const want = `<option value="">Live camera</option>` + ok.map(c => `<option value="${c.file}">Recorded: E${c.event} H${c.heat} · ${tm(c.rec_start)}</option>`).join("");
+  const want = `<option value="">Live camera</option>` + byDay(ok, c => `<option value="${c.file}">Recorded: E${c.event} H${c.heat} · ${tm(c.rec_start)}</option>`);
   if (sel.dataset.sig !== want) { sel.innerHTML = want; sel.dataset.sig = want; sel.value = cur; }
 }
 $("#snap").onclick = snap;
@@ -236,6 +236,16 @@ $("#en").onchange = () => api("/api/video", {enabled: $("#en").checked}).then(j 
 $("#kd").onchange = () => api("/api/video", {keep_days: +$("#kd").value}).then(j => { S = j; show(); });
 $("#kg").onchange = () => api("/api/video", {keep_gb: +$("#kg").value}).then(j => { S = j; show(); });
 const tm = t => t ? new Date(t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit", second: "2-digit"}) : "";
+// clips grouped by the day they were recorded (one meet a day): a heading per day, newest day first
+function byDay(list, opt) {
+  const days = new Map();
+  for (const c of list) {
+    const k = c.rec_start && !c.imported ? new Date(c.rec_start * 1000).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric", year: "numeric"}) : "Imported clips";
+    if (!days.has(k)) days.set(k, []);
+    days.get(k).push(c);
+  }
+  return [...days.entries()].map(([k, cs]) => `<optgroup label="${k} - ${cs.length} heat${cs.length === 1 ? "" : "s"}">${cs.map(opt).join("")}</optgroup>`).join("");
+}
 function show() {
   if (!S) return;
   const st = $("#st");
@@ -261,7 +271,7 @@ const tfmt = t => { if (t == null || isNaN(t)) return "–"; const neg = t < 0; 
 const SRC = {console: "console", pad: "pad", backup: "button", watch: "timer 1", watch2: "timer 2"};
 function ckFill() {
   const sel = $("#ckClip"), cur = sel.value, ok = (S.recent || []).filter(c => c.ok);
-  const want = `<option value="">Pick a heat…</option>` + ok.map(c => `<option value="${c.file}">E${c.event} H${c.heat}${c.label ? " · " + c.label : " · " + tm(c.rec_start)}${c.detected ? " ✓" : ""}</option>`).join("");
+  const want = `<option value="">Pick a heat…</option>` + byDay(ok, c => `<option value="${c.file}">E${c.event} H${c.heat}${c.label ? " · " + c.label : " · " + tm(c.rec_start)}${c.detected ? " ✓" : ""}</option>`);
   if (sel.dataset.sig !== want) { sel.innerHTML = want; sel.dataset.sig = want; sel.value = cur; }
 }
 async function ckLoad(keepTime) {
