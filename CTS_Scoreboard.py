@@ -1948,6 +1948,7 @@ def _music_state_dict(songs=None, warmup=None):
     d['mic_devices'] = _mic_runtime['devices']
     d['mic_status'] = _mic_runtime['status']
     d['version'] = __version__
+    d['fading'] = _music_fade['vol'] is not None
     d['output'] = 'wiim' if settings.get('music_output') == 'wiim' else 'speaker'
     d['wiim_host'] = settings.get('wiim_host', '')
     d['wiim_callback'] = settings.get('wiim_callback', '')
@@ -3409,10 +3410,52 @@ def ws_music_report(d=None):
         socketio.emit('music_progress', {'position': music_state.position, 'duration': music_state.duration,
                                          'track': music_state.track}, namespace='/music')
 
+MUSIC_FADE_SECONDS = 4.0
+_music_fade = {'token': 0, 'vol': None}      # the running fade-out, and the volume to put back after it
+
+
+def _music_fade_end(restore=True):
+    """Cancel a running fade-out; put the music volume back where it was before it started."""
+    _music_fade['token'] += 1
+    vol, _music_fade['vol'] = _music_fade['vol'], None
+    if restore and vol is not None:
+        music_state.command('volume', volume=vol)
+
+
+def _music_fade_run(token, start, seconds):
+    steps = 20
+    for i in range(1, steps + 1):
+        socketio.sleep(seconds / steps)
+        if _music_fade['token'] != token:
+            return
+        if music_state.status != 'playing':          # stopped some other way: just put the volume back
+            _music_fade_end()
+            _music_broadcast()
+            return
+        music_state.command('volume', volume=start * (1 - i / steps))
+        _music_broadcast()
+    if _music_fade['token'] != token:
+        return
+    music_state.command('pause')                     # Resume carries on with the same song, at the old volume
+    _music_fade_end()
+    _music_broadcast()
+
+
 @socketio.on('music_cmd', namespace='/music')
 def ws_music_cmd(d=None):
     d = d or {}
     action = d.get('action')
+    if action == 'fade':
+        if music_state.status != 'playing' or _music_fade['vol'] is not None:
+            return
+        _music_fade['token'] += 1
+        _music_fade['vol'] = music_state.volume
+        socketio.start_background_task(_music_fade_run, _music_fade['token'], music_state.volume,
+                                       float(d.get('seconds') or MUSIC_FADE_SECONDS))
+        _music_broadcast()
+        return
+    if _music_fade['vol'] is not None:               # any other button stops the fade (volume: theirs wins)
+        _music_fade_end(restore=action != 'volume')
     if action == 'warmup_start':
         err = music_state.start_warmup(_warmup_files())
     elif action == 'warmup_skip':

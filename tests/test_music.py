@@ -93,3 +93,20 @@ def test_song_details_tags_and_length(tmp_path):
     assert mutagen.File(str(f), easy=True).tags['artist'] == ['U.S. Army Band']   # written into the file too
     music.forget_meta(str(tmp_path), f.name)
     assert not music.list_songs(str(tmp_path))[0]['stream_ok']
+
+
+def test_fade_out_pauses_and_restores_volume(music_dir, monkeypatch):
+    (music_dir / 'Jump.mp3').write_bytes(b'x')
+    monkeypatch.setattr(C.socketio, 'start_background_task', lambda f, *a: f(*a))   # run the fade inline
+    monkeypatch.setattr(C.socketio, 'sleep', lambda s: None)
+    remote = C.socketio.test_client(C.app, namespace='/music')
+    remote.emit('music_cmd', {'action': 'play', 'track': 'Jump.mp3'}, namespace='/music')
+    remote.emit('music_cmd', {'action': 'volume', 'volume': 0.6}, namespace='/music')
+    remote.get_received('/music')
+    remote.emit('music_cmd', {'action': 'fade'}, namespace='/music')
+    vols = [m['args'][0]['volume'] for m in remote.get_received('/music') if m['name'] == 'music_state']
+    assert min(vols) == 0 and vols[-1] == 0.6                       # went down to nothing, then put back
+    assert C.music_state.status == 'paused' and C.music_state.volume == 0.6
+    assert not C._music_state_dict()['fading']
+    remote.emit('music_cmd', {'action': 'stop'}, namespace='/music')
+    remote.disconnect(namespace='/music')

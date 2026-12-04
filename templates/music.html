@@ -140,6 +140,7 @@
     <div class="times"><span id="posT">0:00</span><span id="durT">0:00</span></div>
     <div class="transport">
       <button class="tbtn" id="pauseBtn" type="button" disabled>Pause</button>
+      <button class="tbtn" id="fadeBtn" type="button" disabled title="Turn the music down over 4 seconds, then pause it (Resume plays on at the old volume)">Fade out</button>
       <button class="tbtn stop" id="stopBtn" type="button" disabled>Stop</button>
       <label class="vol">Volume <input type="range" id="vol" min="0" max="100" value="80"> <span id="volT">80%</span></label>
     </div>
@@ -487,6 +488,8 @@ function renderNow() {
   $('nowT').textContent = st.track && st.status !== 'stopped' ? titleOf(st.track) : '—';
   $('pauseBtn').disabled = !(playing || paused);
   $('pauseBtn').textContent = paused ? 'Resume' : 'Pause';
+  $('fadeBtn').disabled = !playing || !!st.fading;
+  $('fadeBtn').textContent = st.fading ? 'Fading…' : 'Fade out';
   $('stopBtn').disabled = !(playing || paused);
   if (document.activeElement !== $('vol')) { $('vol').value = Math.round(st.volume * 100); }
   $('volT').textContent = Math.round(st.volume * 100) + '%';
@@ -731,6 +734,7 @@ if ($('smCard')) {
 
 $('pauseBtn').addEventListener('click', function () { cmd(st.status === 'paused' ? 'resume' : 'pause'); });
 $('stopBtn').addEventListener('click', function () { cmd('stop'); });
+$('fadeBtn').addEventListener('click', function () { this.disabled = true; this.textContent = 'Fading…'; cmd('fade'); });
 $('vol').addEventListener('input', function () { $('volT').textContent = this.value + '%'; cmd('volume', {volume: this.value / 100}); });
 $('editBtn').addEventListener('click', function () {
   document.body.classList.toggle('editing');
