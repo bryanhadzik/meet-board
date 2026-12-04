@@ -1124,6 +1124,7 @@ def _store_usc(doc):
                         item['relay'] = ln.get('letter') or 'A'
                     else:
                         item['last'] = str(ln.get('last') or '')
+                        item['first'] = str(ln.get('first') or '')
                     lanes.setdefault('%s|%s' % (num, ln.get('team', '')), []).append(item)
     settings['usc_lanes'] = lanes
     settings['usc_events'] = events
@@ -1135,9 +1136,16 @@ def _usc_lane(ev, team, name):
         return None
     name = name or ''
     low = name.lower()
-    for x in (settings.get('usc_lanes') or {}).get('%s|%s' % (ev, team or ''), []):
-        if x.get('last') and re.search(r'\b%s\b' % re.escape(x['last'].lower()), low):
-            return x
+    word = lambda w: bool(w) and re.search(r'\b%s\b' % re.escape(w.lower()), low)
+    rows = (settings.get('usc_lanes') or {}).get('%s|%s' % (ev, team or ''), [])
+    by_last = [x for x in rows if x.get('last') and word(x['last'])]
+    # brothers on the same team in the same event (Ryan and Eric Jewkes): the first name decides
+    both = [x for x in by_last if x.get('first') and word(x['first'])]
+    if both:
+        return both[0]
+    if len(by_last) == 1:                 # only one swimmer with that last name: a nickname on the board still matches
+        return by_last[0]
+    for x in rows:
         if x.get('relay') and re.search(r'(^|[\s"(])%s($|[\s")])' % re.escape(x['relay']), name):
             return x
     return None

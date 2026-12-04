@@ -23,7 +23,7 @@ def clean(monkeypatch):
 
 def test_store_and_match(clean):
     C._store_usc(DOC)
-    assert C._usc_lane(3, "STAN", "Ava Cox") == {"cls": "4A", "rank": 5, "sb": 25.5, "last": "Cox"}
+    assert C._usc_lane(3, "STAN", "Ava Cox") == {"cls": "4A", "rank": 5, "sb": 25.5, "last": "Cox", "first": "Ava"}
     assert C._usc_lane(3, "STAN", "COX, AVA") is not None        # .scb name styles
     assert C._usc_lane(3, "STAN", "Mia Lee") is None
     assert C._usc_lane(3, "TOOEL", "Ava Cox") is None
@@ -44,3 +44,15 @@ def test_startlist_get_echoes_the_meet(monkeypatch, clean):
     monkeypatch.setitem(C.settings, "schedule_meet", {"id": "abc123", "name": "Fremont @ Tooele", "date": "2026-11-12"})
     g = C.app.test_client().get("/api/startlists").get_json()
     assert g["meet"]["id"] == "abc123"
+
+
+def test_brothers_in_the_same_event_get_their_own_season_best(clean):
+    """Ryan Jewkes showed SEASON BEST at 1:04.46 against Eric Jewkes' 1:35.41 (same team, same event)."""
+    doc = {"events": [{"number": 18, "heats": [
+        {"heat": 1, "lanes": [{"lane": 6, "team": "GHS", "first": "Eric", "last": "Jewkes", "state": {"cls": "3A", "rank": 84, "sb": 95.41}}]},
+        {"heat": 2, "lanes": [{"lane": 4, "team": "GHS", "first": "Ryan", "last": "Jewkes", "state": {"cls": "3A", "rank": 4, "sb": 63.29}}]}]}]}
+    C._store_usc(doc)
+    assert C._usc_lane(18, "GHS", "Ryan Jewkes")["sb"] == 63.29
+    assert C._usc_lane(18, "GHS", "JEWKES, RYAN")["sb"] == 63.29
+    assert C._usc_lane(18, "GHS", "Eric Jewkes")["sb"] == 95.41
+    assert C._usc_lane(18, "GHS", "R Jewkes") is None          # can't tell which brother: no tag rather than a wrong one
