@@ -295,6 +295,19 @@ _settings_lock = threading.Lock()
 obs = obs_client.OBSClient(lambda: (settings.get('obs_url'), settings.get('obs_password')))
 # Video timing (unofficial reference): a clip of the raw pool camera for every heat
 VIDEO = video_timing.VideoTiming(app_paths.data_path(), settings, lambda: save_settings(), obs)
+
+
+def _video_ring():
+    """Keep the camera's rolling buffer going while recording is on (so each heat's clip starts before the start)."""
+    while True:
+        try:
+            VIDEO.ring_tick()
+        except Exception as e:
+            print('video buffer:', e)
+        time.sleep(3)
+
+
+threading.Thread(target=_video_ring, daemon=True).start()
 TOUCH = wall_watch.TouchWatch(app_paths.data_path(), settings, lambda: save_settings(), VIDEO, race_book)
 
 def enrich_from_saved_hy3(loader):

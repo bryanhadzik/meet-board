@@ -1,9 +1,11 @@
 """Video timing (unofficial reference): record the pool camera for every heat, and the lane geometry
 needed to read touches off those clips later.
 
-- Each heat that starts on the console is recorded straight from the camera (the raw feed, no overlay)
-  into its own clip, stream-copied by ffmpeg so it costs almost no CPU. Recording stops a few seconds
-  after the race is over.
+- The camera is recorded all the time into a short rolling buffer of 2-second pieces (the raw feed, no
+  overlay, stream-copied by ffmpeg so it costs almost no CPU). When a heat is over, the pieces from a few
+  seconds before its start to a few seconds after the finish are joined into the heat's clip - so the
+  start is always in the clip, even though meet-board only hears about it once the clock is running.
+  If the buffer isn't running, a heat is recorded from its start as before.
 - The camera address is the RTSP source OBS already uses, read through the OBS connection (or a
   setting). It holds the camera's login, so it is never shown on a page or written to the clip index.
 - Lane geometry: on a still from the camera, the 9 lane lines (lane-1 edge, 7 ropes, lane-8 edge) are
@@ -17,6 +19,9 @@ FFMPEG_RELEASE = 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/lates
 FFMPEG_FALLBACK = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip'
 STOP_AFTER_S = 3.0          # keep recording this long after the race is over
 MAX_CLIP_S = 20 * 60        # safety cap on one clip
+PRE_S = 8.0                 # seconds of video kept before the start
+SEG_S = 2                   # rolling buffer piece length (pieces split at the camera's keyframes)
+RING_KEEP_S = MAX_CLIP_S + 180
 _NOWIN = 0x08000000 if os.name == 'nt' else 0   # CREATE_NO_WINDOW
 
 
@@ -39,6 +44,8 @@ class VideoTiming:
         self.last_error = ''
         self.installing = False
         self._detecting = set()
+        self.ring_dir = os.path.join(self.dir, 'ring')
+        self._ring = None           # the rolling recorder: {'proc', 'url', 'prefix', 't0', 'started'}
         os.makedirs(self.clips_dir, exist_ok=True)
         try:
             with open(self.index_file) as f:
@@ -173,6 +180,15 @@ class VideoTiming:
             return
         with self._lock:
             self._stop_locked()
+            now = time.time()
+            rg = self._ring
+            if rg and rg['proc'].poll() is None and rg.get('t0'):
+                day = time.strftime('%Y%m%d', time.localtime(now))
+                rel = '%s/E%02dH%02d_%s.mp4' % (day, e, h, time.strftime('%H%M%S', time.localtime(now)))
+                self._cur = {'event': e, 'heat': h, 'file': rel, 'race_start': started_at or now, 'rec_start': now,
+                             'rec_end': None, 'ok': None, 'ring': True}
+                self.last_error = ''
+                return
             ff, (url, _) = self.ffmpeg(), self.camera_url()
             if not ff or not url:
                 self.last_error = 'not recording: ' + ('ffmpeg is not installed' if not ff else 'no camera address')
@@ -202,7 +218,7 @@ class VideoTiming:
 
     def race_over(self, event=None, heat=None):
         with self._lock:
-            if not self._proc or self._stop_timer:
+            if not (self._proc or (self._cur and self._cur.get('ring'))) or self._stop_timer:
                 return
             t = threading.Timer(STOP_AFTER_S, self.stop)
             t.daemon = True
@@ -219,6 +235,9 @@ class VideoTiming:
             self._stop_timer = None
         p, cur = self._proc, self._cur
         self._proc, self._cur = None, None
+        if cur and cur.get('ring'):
+            threading.Thread(target=self._cut_from_ring, args=(cur, time.time()), daemon=True).start()
+            return
         if not p:
             return
         try:
@@ -244,6 +263,135 @@ class VideoTiming:
         self.index.append(cur)
         self._prune()
         self._save_index()
+
+    # ------------------------------------------------------------ rolling buffer
+    def ring_tick(self):
+        """Every few seconds: keep the rolling recorder running while recording is on, and drop old pieces."""
+        ff, (url, _) = (self.ffmpeg(), self.camera_url()) if self.enabled else (None, (None, ''))
+        rg = self._ring
+        if rg and (not ff or not url or url != rg['url'] or rg['proc'].poll() is not None):
+            self._ring_stop()
+            rg = None
+        if ff and url and not rg:
+            self._ring_start(ff, url)
+        elif rg and not rg.get('t0'):
+            first = os.path.join(self.ring_dir, rg['prefix'] + '000000.ts')
+            if os.path.exists(first):         # the buffer's time zero: when its first piece showed up
+                rg['t0'] = os.path.getmtime(first) if os.name != 'nt' else os.path.getctime(first)
+        self._ring_prune()
+
+    def _ring_start(self, ff, url):
+        os.makedirs(self.ring_dir, exist_ok=True)
+        prefix = 'r%d_' % int(time.time())
+        args = [ff, '-hide_banner', '-loglevel', 'error', '-nostats']
+        if url.lower().startswith('rtsp'):
+            args += ['-rtsp_transport', 'tcp']
+        args += ['-use_wallclock_as_timestamps', '1', '-i', url, '-map', '0:v:0', '-c', 'copy',
+                 '-f', 'segment', '-segment_time', str(SEG_S), '-segment_format', 'mpegts',
+                 '-segment_list', os.path.join(self.ring_dir, prefix + 'list.csv'), '-segment_list_type', 'csv',
+                 '-reset_timestamps', '0', os.path.join(self.ring_dir, prefix + '%06d.ts')]
+        try:
+            p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=_NOWIN)
+        except Exception as ex:
+            self.last_error = 'buffer recorder would not start: %s' % ex
+            return
+        self._ring = {'proc': p, 'url': url, 'prefix': prefix, 't0': None, 'started': time.time()}
+        for _ in range(40):                   # catch the first piece's arrival closely (it's the time zero)
+            first = os.path.join(self.ring_dir, prefix + '000000.ts')
+            if os.path.exists(first):
+                self._ring['t0'] = time.time()
+                break
+            if p.poll() is not None:
+                break
+            time.sleep(0.1)
+
+    def _ring_stop(self):
+        rg, self._ring = self._ring, None
+        if not rg:
+            return
+        try:
+            rg['proc'].stdin.write(b'q'); rg['proc'].stdin.flush()
+            rg['proc'].wait(timeout=5)
+        except Exception:
+            try:
+                rg['proc'].kill()
+            except Exception:
+                pass
+
+    def _ring_pieces(self, rg):
+        """[(path, start, end)] in wall-clock time, from the recorder's piece list."""
+        out = []
+        try:
+            with open(os.path.join(self.ring_dir, rg['prefix'] + 'list.csv')) as f:
+                for line in f:
+                    parts = line.strip().split(',')
+                    if len(parts) >= 3:
+                        out.append((os.path.join(self.ring_dir, parts[0]), rg['t0'] + float(parts[1]), rg['t0'] + float(parts[2])))
+        except (OSError, ValueError):
+            pass
+        return out
+
+    def _ring_prune(self):
+        now, rg = time.time(), self._ring
+        keep = rg['prefix'] if rg else None
+        for f in glob.glob(os.path.join(self.ring_dir, 'r*_*')):
+            name = os.path.basename(f)
+            if keep and name.startswith(keep):
+                if name.endswith('.ts') and now - os.path.getmtime(f) > RING_KEEP_S:
+                    try:
+                        os.remove(f)
+                    except OSError:
+                        pass
+            elif now - os.path.getmtime(f) > 60:  # an earlier run's leftovers
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+
+    def _cut_from_ring(self, cur, stop_at):
+        """Join the buffer pieces from PRE_S before the start to the stop into the heat's clip."""
+        rg = self._ring
+        a, b = cur['race_start'] - PRE_S, stop_at
+        picks = []
+        for _ in range(int(SEG_S * 4 + 10)):    # wait for the piece holding the stop to be finished
+            pieces = self._ring_pieces(rg) if rg and rg.get('t0') else []
+            picks = [x for x in pieces if x[2] > a and x[1] < b and os.path.exists(x[0])]
+            if pieces and pieces[-1][2] >= b:
+                break
+            time.sleep(0.5)
+        path = os.path.join(self.clips_dir, cur['file'])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        ok = False
+        if picks:
+            lst = path + '.txt'
+            with open(lst, 'w') as f:
+                for x in picks:
+                    f.write("file '%s'\n" % x[0].replace('\\', '/').replace("'", "'\\''"))
+            try:
+                p = subprocess.run([self.ffmpeg(), '-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0',
+                                    '-i', lst, '-c', 'copy', '-movflags', '+faststart', path],
+                                   capture_output=True, timeout=300, creationflags=_NOWIN)
+                ok = p.returncode == 0 and os.path.exists(path) and os.path.getsize(path) > 0
+                if not ok:
+                    self.last_error = 'clip failed: ' + mask(p.stderr.decode(errors='replace').strip()[-200:])
+            except Exception as ex:
+                self.last_error = 'clip failed: %s' % ex
+            try:
+                os.remove(lst)
+            except OSError:
+                pass
+        else:
+            self.last_error = 'clip failed: nothing in the buffer for that heat'
+        cur.pop('ring', None)
+        cur['rec_start'] = picks[0][1] if picks else cur['rec_start']
+        cur['rec_end'] = picks[-1][2] if picks else stop_at
+        cur['bytes'] = os.path.getsize(path) if ok else 0
+        cur['ok'] = ok
+        with self._lock:
+            self.index.append(cur)
+            self._prune()
+            self._save_index()
 
     def _prune(self):
         keep_days = float(self.settings.get('video_keep_days') or 14)
