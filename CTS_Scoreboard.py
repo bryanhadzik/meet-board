@@ -2583,6 +2583,8 @@ def _ann_view():
     have = announce.clips_on_disk(_ann_folder())
     out['extras'] = [{'clip': k, 'label': lab, 'text': t, 'have': k in have} for k, lab, t in announce.EXTRAS]
     out['now'] = _ann['now']
+    out['break_close'] = ({'label': _ann_brk['label'], 'in': max(0, int(_ann_brk['ends'] - time.time()))}
+                          if _ann_brk['timer'] else None)
     out['test'] = bool(_ann.get('test'))
     out['noise'] = bool(_ann.get('noise'))
     out['noise_db'] = a.get('noise_db', -20)
@@ -2657,6 +2659,38 @@ def route_announce_seq(ann_id):
     return flask.Response(data, mimetype='audio/mpeg', headers={'Cache-Control': 'no-store'})
 
 
+# A 15- or 10-minute break announcement starts a countdown; 30 s before the break is up the pool is closed
+# ("The pool is now closed. Swimmers, please clear the pool."), so the swimmers are out when the meet starts again.
+BREAK_CLIPS = {'x_break15': 15 * 60, 'x_break10': 10 * 60}
+BREAK_EARLY = 30
+_ann_brk = {'timer': None, 'ends': 0.0, 'label': ''}
+
+
+def _ann_break_cancel():
+    if _ann_brk['timer']:
+        try:
+            _ann_brk['timer'].cancel()
+        except Exception:
+            pass
+    _ann_brk.update(timer=None, ends=0.0, label='')
+
+
+def _ann_break_start(clip, label):
+    _ann_break_cancel()
+    secs_ = BREAK_CLIPS[clip] - BREAK_EARLY
+
+    def fire():
+        _ann_brk.update(timer=None, ends=0.0, label='')
+        err = _ann_play_extra('x_clear')
+        if err:
+            print('Break over: pool not closed by announcement:', err)
+            _ann_broadcast()
+    _ann_brk.update(timer=threading.Timer(secs_, fire), ends=time.time() + secs_, label=label)
+    _ann_brk['timer'].daemon = True
+    _ann_brk['timer'].start()
+    print('%s: the pool closes by announcement in %d:%02d' % (label, secs_ // 60, secs_ % 60))
+
+
 def _ann_play_extra(clip):
     x = next((x for x in announce.EXTRAS if x[0] == clip), None)
     if not x:
@@ -2673,6 +2707,10 @@ def _ann_play_extra(clip):
     _ann['now'] = {'title': label, 'text': text}
     _ann['at'] = time.time()
     print('Announced %s: %s' % (label, text))
+    if k in BREAK_CLIPS:
+        _ann_break_start(k, label)
+    elif k in ('x_clear', 'x_clearpool') and _ann_brk['timer']:
+        _ann_break_cancel()                 # closed by hand before the countdown ran out
     _ann_broadcast()
     return None
 
@@ -3046,6 +3084,8 @@ def route_api_announce():
                 if _ann.get('noise') and music_state.speaker_sid:     # playing now: change it right away
                     socketio.emit('pink_noise', {'on': True, 'db': a['noise_db']}, namespace='/music', to=music_state.speaker_sid)
             save_settings()
+        elif act == 'break_cancel':
+            _ann_break_cancel()
         elif act == 'cancel' and _ann['timer']:
             _ann['timer'].cancel()
             _ann['timer'] = None

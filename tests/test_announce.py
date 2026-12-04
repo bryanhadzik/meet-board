@@ -204,3 +204,34 @@ def test_panel_stays_on_the_heat_until_it_is_finished(board):
     C.on_announce_done({'id': C._ann['seq']})                                                   # speaker tab: finished
     v = c.get('/api/announce').get_json()
     assert (v['target']['event'], v['target']['heat']) == (1, 2) and not v['target']['playing']
+
+
+def test_break_announcement_closes_the_pool_30s_early(board, monkeypatch):
+    started = []
+
+    class FakeTimer:
+        def __init__(self, secs, fn):
+            self.secs, self.fn, self.daemon, self.cancelled = secs, fn, False, False
+            started.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            self.cancelled = True
+    monkeypatch.setattr(C.threading, 'Timer', FakeTimer)
+    monkeypatch.setattr(C.music_state, 'speaker_sid', 'sid')
+    sent = []
+    monkeypatch.setattr(C, '_ann_send', lambda items, text: sent.append(text) or None)
+    c = C.app.test_client()
+    v = c.post('/api/announce', json={'action': 'extra', 'clip': 'x_break15'}).get_json()
+    t = [x for x in started if x.secs == 15 * 60 - 30]
+    assert t and v['break_close']['label'] == '15-minute break' and 860 <= v['break_close']['in'] <= 870
+    c.post('/api/announce', json={'action': 'extra', 'clip': 'x_break10'})       # a new break replaces it
+    assert t[0].cancelled and any(x.secs == 10 * 60 - 30 for x in started)
+    started[-1].fn()                                                          # the countdown runs out
+    assert 'pool is now closed' in sent[-1]
+    assert c.get('/api/announce').get_json()['break_close'] is None
+    c.post('/api/announce', json={'action': 'extra', 'clip': 'x_break10'})
+    c.post('/api/announce', json={'action': 'break_cancel'})
+    assert c.get('/api/announce').get_json()['break_close'] is None and started[-1].cancelled

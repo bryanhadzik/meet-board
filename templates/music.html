@@ -67,6 +67,9 @@
   .ann-extra button[disabled] { opacity:.45; cursor:default; }
   .ann .what .say { font-size:13px; color:#5d7175; margin-top:3px; }
   .ann .nav button { font:700 16px "Segoe UI", sans-serif; padding:8px 12px; border-radius:8px; border:1px solid #c9d6d8; background:#fff; cursor:pointer; }
+  .brkbar { display:flex; gap:12px; align-items:center; justify-content:space-between; margin-top:12px; padding:10px 14px;
+            border-radius:10px; background:#fff4d6; color:#5a4300; font-size:15px; }
+  .brkbar .mono { font-family:Consolas,monospace; font-size:18px; }
   .ann-opts { display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin-top:12px; font-size:14px; }
   .alert { border-radius:8px; padding:10px 14px; margin:12px 0; font-size:14px; }
   .alert.warn { background:#fff4d6; border:1px solid #f0c96a; }
@@ -178,6 +181,8 @@
       <div class="say" id="annNowSay"></div>
     </div>
     <div class="ann-extra" id="annExtras"></div>
+    <div class="brkbar" id="annBrk" hidden><span>&#9201; <b id="annBrkT"></b> &mdash; the pool closes by announcement in <b class="mono" id="annBrkIn"></b></span>
+      <button class="btn" type="button" id="annBrkX">Cancel</button></div>
     <div class="ann-opts">
       <label style="font-weight:600"><input type="checkbox" id="annAuto"> Announce the next heat automatically</label><span class="small"> &middot; pauses at the break (Settings &rarr; Break slide, automatic after event N)</span>
       <select id="annWhen" title="Near the finish: from each lane's 50 splits (or seed time before the first split), the board works out when the last swimmer has about 5 yards to go and announces then. Needs the event distance and seed times or splits; otherwise it waits for the race to end.">
@@ -791,6 +796,10 @@ $('up').addEventListener('submit', function (ev) {
     window.annVolume = v / 100;
     if (window.annApplyVolume) window.annApplyVolume();
     $('annCancel').hidden = !d.pending;
+    var bk = d.break_close;
+    $('annBrk').hidden = !bk;
+    if (bk) { $('annBrkT').textContent = bk.label; annBrkEnd = Date.now() + bk['in'] * 1000; annBrkTick(); }
+    else annBrkEnd = 0;
     $('annTest').textContent = d.test ? 'Stop audio test' : 'Test audio system';
     $('annTest').classList.toggle('busy', !!d.test);
     $('annTest').disabled = !d.speaker && !d.test;
@@ -811,6 +820,14 @@ $('up').addEventListener('submit', function (ev) {
   $('annDelay').addEventListener('change', function () { annPost({action: 'settings', delay: +this.value}); });
   $('annWhen').addEventListener('change', function () { annPost({action: 'settings', when: this.value}); });
   $('annCancel').addEventListener('click', function () { annPost({action: 'cancel'}); });
+  var annBrkEnd = 0;
+  var annBrkTick = function () {
+    if (!annBrkEnd) return;
+    var left = Math.max(0, Math.round((annBrkEnd - Date.now()) / 1000));
+    $('annBrkIn').textContent = Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2);
+  };
+  setInterval(annBrkTick, 1000);
+  $('annBrkX').addEventListener('click', function () { annPost({action: 'break_cancel'}); });
   // ---- sound test on THIS device (a phone on a Bluetooth speaker): the loop plays here, not on the pool PC ----
   (function () {
     var btn = $('annTestHere'), au = new Audio(), on = false, list = [], i = 0, q = [], timer = null;
