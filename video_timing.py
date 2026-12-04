@@ -22,6 +22,7 @@ MAX_CLIP_S = 20 * 60        # safety cap on one clip
 PRE_S = 8.0                 # seconds of video kept before the start
 SEG_S = 2                   # rolling buffer piece length (pieces split at the camera's keyframes)
 RING_KEEP_S = MAX_CLIP_S + 180
+LAUNCH_LAG = 1.4           # ffmpeg launched -> first frame from the camera (measured on recorded heats)
 _NOWIN = 0x08000000 if os.name == 'nt' else 0   # CREATE_NO_WINDOW
 
 
@@ -394,6 +395,7 @@ class VideoTiming:
         else:
             self.last_error = 'clip failed: nothing in the buffer for that heat'
         cur.pop('ring', None)
+        cur['from_ring'] = True
         cur['rec_start'] = picks[0][1] if picks else cur['rec_start']
         cur['rec_end'] = picks[-1][2] if picks else stop_at
         cur['bytes'] = os.path.getsize(path) if ok else 0
@@ -671,7 +673,10 @@ class VideoTiming:
             raise RuntimeError("no reference times for this heat (the console's results weren't recorded)")
         guess = c.get('start_guess')
         if guess is None:
-            guess = max(0.0, (c.get('race_start') or c['rec_start']) - c['rec_start'])
+            # where the race started in the clip, roughly. A clip cut from the rolling buffer is timed from its first
+            # piece; one recorded from the start (older clips) begins about 1.4 s after ffmpeg was launched (the camera
+            # connecting), so its start is that much earlier in it. Can be before the clip begins.
+            guess = (c.get('race_start') or c['rec_start']) - c['rec_start'] - (0.0 if c.get('from_ring') else LAUNCH_LAG)
         if rel in self._detecting:
             return
         self._detecting.add(rel)

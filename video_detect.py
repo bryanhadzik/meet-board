@@ -11,6 +11,7 @@ How it works (same rule that measured ~0.15-0.25 s on the Nov 20 meet):
 Needs ffmpeg and numpy.
 """
 import json, subprocess
+import os
 import numpy as np
 
 AW, AH = 960, 540            # analysed at this size
@@ -184,6 +185,13 @@ def detect(ffmpeg, path, geom, refs, start_guess, start_fixed=None):
         ft, _ = strobe_flash(ffmpeg, path, geom['strobe']['box'], start_guess)
         if ft is not None:
             best, src = (None, ft), 'strobe'
+    if best is None and (geom.get('board') or {}).get('box') and start_guess is not None:
+        try:
+            _, ph = board_ticks(ffmpeg, path, geom['board'])
+        except Exception:
+            ph = None
+        if ph is not None:
+            best, src = (None, ph + round(start_guess - ph)), 'scoreboard clock'
     agree = [l for l, L in lanes.items() if L['agree']]
     need = max(2, (len(agree) + 1) // 2)
     for shift in (sorted(np.arange(-10, 10.5, 1.0), key=abs) if best is None else []):
@@ -313,3 +321,70 @@ def board_start(holds, refs, tol=0.12):
         return None, {}
     hit = best[1]
     return float(np.median([hit[l] - refs[l] for l in hit])), hit
+
+
+# ---------------------------------------------------------------- the running clock on the board
+# Every running lane on the board shows the race clock. The frame where its ones-of-seconds digit rolls over is the
+# clock passing a whole second, so all of them sit at the same point within a second (the "phase"). The race started
+# a whole number of seconds before any of them: the phase plus a rough start (good to within half a second) pins it
+# to about a frame - the same thing as stopping on the board reading 3.0 and saying so, done for every heat.
+
+def board_ticks(ffmpeg, path, board, secs=45.0, fps=30.0):
+    """The running clock on the scoreboard in the picture: clip times where its ones-of-seconds digit rolls over
+    (the clock passing a whole second). Returns (ticks, phase) - phase = the ticks' common position within a second."""
+    x0, y0, x1, y1 = [float(v) for v in board['box']]
+    top, bot = int(board.get('top', 1)), int(board.get('bottom', 8))
+    n = abs(bot - top) + 1
+    W = H = None
+    try:                                # the picture's size, from ffmpeg itself (there may be no ffprobe beside it)
+        import re as _re
+        o = subprocess.run([ffmpeg, '-hide_banner', '-i', path], capture_output=True, text=True,
+                           creationflags=0x08000000 if os.name == 'nt' else 0).stderr
+        mm = _re.search(r'Video:.*?(\d{3,5})x(\d{3,5})', o)
+        if mm:
+            W, H = int(mm.group(1)), int(mm.group(2))
+    except Exception:
+        pass
+    if not W:
+        W, H = 1920, 1080
+    cx, cy, w, h = int(x0 * W), int(y0 * H), max(4, int((x1 - x0) * W)), max(8, int((y1 - y0) * H))
+    vf = 'crop=%d:%d:%d:%d,fps=%d,format=rgb24' % (w, h, cx, cy, fps)
+    p = subprocess.run([ffmpeg, '-v', 'error', '-t', str(secs), '-i', path, '-an', '-vf', vf, '-f', 'rawvideo', '-'],
+                       capture_output=True, creationflags=0x08000000 if os.name == 'nt' else 0)
+    fr = np.frombuffer(p.stdout, np.uint8)
+    fr = fr[:len(fr) // (w * h * 3) * w * h * 3].reshape(-1, h, w, 3)[..., 0].astype(np.float32)   # red: the digits
+    if len(fr) < fps * 3:
+        return [], None
+    rh = h / n
+    d = np.zeros((len(fr) - 1, w))
+    for r in range(n):
+        a, b = int(r * rh + 2), int((r + 1) * rh - 2)
+        if b > a:
+            d += np.abs(np.diff(fr[:, a:b, :], axis=0)).mean(axis=1)
+    # each pixel column's changes; the ones digit's columns change about once a second
+    T = len(d) / fps
+    def events(sig):
+        thr = max(2.0, 4 * float(np.median(sig)), 0.35 * float(np.percentile(sig, 99)))
+        idx = np.where(sig > thr)[0] + 1
+        out = []
+        for e in idx:
+            if not out or e - out[-1] > 4:
+                out.append(int(e))
+        return out
+    rates = np.array([len(events(d[:, x])) / T for x in range(w)])
+    ones = [x for x in range(w) if 0.6 <= rates[x] <= 1.6]
+    if len(ones) < 2:
+        return [], None
+    ev = events(d[:, ones].sum(axis=1))
+    ticks = [e / fps for e in ev]
+    if len(ticks) < 3:
+        return ticks, None
+    # their common phase (circular median), and only the ticks that fit it
+    ang = np.array([t % 1.0 for t in ticks]) * 2 * np.pi
+    ph = (np.angle(np.mean(np.exp(1j * ang))) / (2 * np.pi)) % 1.0
+    fit = [t for t in ticks if min(abs((t - ph) % 1.0), 1 - abs((t - ph) % 1.0)) < 0.08]
+    if len(fit) < 3:
+        return ticks, None
+    res = np.array([((t - ph + 0.5) % 1.0) - 0.5 for t in fit])
+    ph = (ph + float(np.median(res))) % 1.0
+    return fit, round(ph, 3)
