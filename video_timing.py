@@ -52,6 +52,11 @@ class VideoTiming:
                 self.index = json.load(f) or []
         except Exception:
             self.index = []
+        try:
+            if self._carry_stub_starts():
+                self._save_index()
+        except Exception as e:
+            print('video: carrying stub starts:', e)
 
     # ---------------------------------------------------------------- setup
     @property
@@ -479,7 +484,29 @@ class VideoTiming:
                 c.pop('start_fixed', None)
             else:
                 c['start_fixed'] = round(float(at), 3)
+            c.pop('start_from_stub', None)          # marked on this clip itself now
+            self._carry_stub_starts()
             self._save_index()
+
+    @staticmethod
+    def _stub(c):
+        return not c.get('imported') and c.get('rec_end') and c['rec_end'] - c['rec_start'] < 6
+
+    def _carry_stub_starts(self):
+        """A start seen twice left a 2-3 s stub clip before the heat's real clip. A start marked by hand on the stub
+        is carried over to the real clip (same wall-clock moment), unless that clip has its own mark."""
+        n = 0
+        for c in self.index:
+            if not (self._stub(c) and c.get('start_fixed') is not None):
+                continue
+            sib = next((x for x in self.index if x is not c and x.get('event') == c.get('event') and x.get('heat') == c.get('heat')
+                        and not self._stub(x) and 0 < (x.get('rec_start') or 0) - c['rec_start'] < 15), None)
+            if sib and (sib.get('start_fixed') is None or sib.get('start_from_stub')):
+                at = round(c['rec_start'] + c['start_fixed'] - sib['rec_start'], 3)
+                if sib.get('start_fixed') != at:
+                    sib['start_fixed'], sib['start_from_stub'] = at, True
+                    n += 1
+        return n
 
     def set_touch(self, rel, lane, at):
         """Your own mark of a lane's touch (clip seconds of the frame the hand hits the wall; None removes it).
