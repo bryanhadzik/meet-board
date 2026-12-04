@@ -70,10 +70,12 @@
       <button id="ckRun">Find touches</button></div>
     <p class="muted" style="margin:8px 0">Pick a heat, then click a lane's touch time to jump there in the video. The shaded boxes are where it
       watches for the touch; a lane's box flashes when the video reaches that lane's touch. When the guess is off, step to the
-      first frame the hand is on the wall and click that lane's <b>Set touch</b> - your marks are kept and used to tune the detection. Step frame by frame (1/30 s) to see the hand on the wall - or use the keys: ← → one frame, Shift+← → one second, space to play/pause.</p>
+      first frame the hand is on the wall and click that lane's <b>Set touch</b> - your marks are kept and used to tune the detection. Step frame by frame (1/30 s) to see the hand on the wall - or use the keys: ← → one frame, Shift+← → one second, space to play/pause. Zoom in on the wall with the mouse wheel, drag to move around, double-click to zoom back out.</p>
     <div id="ckBody" class="hidden">
-      <div class="wrap" style="background:#000"><video id="ckV" style="display:block;width:100%" preload="auto" playsinline muted></video>
+      <div class="wrap" id="ckW" style="background:#000;cursor:zoom-in;touch-action:none" title="Mouse wheel to zoom in on a spot, drag to move around, double-click to zoom back out">
+        <div id="ckZ" style="position:relative;transform-origin:0 0"><video id="ckV" style="display:block;width:100%" preload="auto" playsinline muted></video>
         <canvas id="ckC" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></canvas></div>
+        <span id="ckZl" class="hidden" style="position:absolute;right:8px;top:8px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;padding:2px 8px;border-radius:10px">1x</span></div>
       <div class="row" style="margin:8px 0">
         <button id="ckPlay">Play</button><button id="ckBack" title="One frame back">&#9664; frame</button><button id="ckFwd" title="One frame forward">frame &#9654;</button>
         <button id="ckB1" title="One second back">−1 s</button><button id="ckF1" title="One second forward">+1 s</button>
@@ -82,6 +84,7 @@
         <button id="ckAutoStart" class="hidden" title="Go back to finding the start automatically">Automatic start</button>
         <label class="muted">Speed <select id="ckSpd"><option>0.1</option><option selected>0.25</option><option>0.5</option><option>1</option></select></label>
         <label class="muted"><input type="checkbox" id="ckZones" checked> show zones</label>
+        <button id="ckZoomOut" class="hidden" title="Back to the whole picture (or double-click the video)">Zoom out</button>
         <span style="flex:1"></span>
         <span class="muted">Race clock</span> <b id="ckClock" style="font:700 22px Consolas,monospace;min-width:7ch;display:inline-block;text-align:right">–</b>
         <span class="muted" id="ckClipT"></span>
@@ -394,6 +397,32 @@ document.addEventListener("click", e => {
   else { ckV.currentTime = Math.max(0, r.clip_t - 1.5); ckV.playbackRate = +$("#ckSpd").value; ckStopAt = r.clip_t + 1.0; ckV.play(); }
   ckShow(); $("#chk").scrollIntoView({behavior: "smooth", block: "start"});
 });
+// zoom: wheel zooms in on the spot under the mouse, drag moves around, double-click shows the whole picture again
+const ckW = $("#ckW"), ckZ = $("#ckZ"), zm = {s: 1, x: 0, y: 0};
+function zmApply() {
+  const w = ckW.clientWidth, h = ckW.clientHeight;
+  zm.s = Math.min(8, Math.max(1, zm.s));
+  zm.x = Math.min(0, Math.max(w - w * zm.s, zm.x)); zm.y = Math.min(0, Math.max(h - h * zm.s, zm.y));
+  ckZ.style.transform = `translate(${zm.x}px,${zm.y}px) scale(${zm.s})`;
+  const on = zm.s > 1.01;
+  $("#ckZl").textContent = zm.s.toFixed(1).replace(/\.0$/, "") + "x";
+  $("#ckZl").classList.toggle("hidden", !on); $("#ckZoomOut").classList.toggle("hidden", !on);
+  ckW.style.cursor = on ? "grab" : "zoom-in";
+}
+ckW.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = ckW.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  const ns = Math.min(8, Math.max(1, zm.s * Math.exp(-e.deltaY * 0.0015)));
+  zm.x = px - (px - zm.x) * ns / zm.s; zm.y = py - (py - zm.y) * ns / zm.s; zm.s = ns; zmApply();
+}, {passive: false});
+let zmDrag = null;
+ckW.addEventListener("pointerdown", e => { if (zm.s <= 1.01 || e.button) return; zmDrag = {x: e.clientX - zm.x, y: e.clientY - zm.y}; ckW.setPointerCapture(e.pointerId); ckW.style.cursor = "grabbing"; });
+ckW.addEventListener("pointermove", e => { if (!zmDrag) return; zm.x = e.clientX - zmDrag.x; zm.y = e.clientY - zmDrag.y; zmApply(); });
+ckW.addEventListener("pointerup", () => { if (zmDrag) { zmDrag = null; zmApply(); } });
+function zmReset() { zm.s = 1; zm.x = zm.y = 0; zmApply(); }
+ckW.addEventListener("dblclick", zmReset);
+$("#ckZoomOut").onclick = zmReset;
+window.addEventListener("resize", zmApply);
 ckV.addEventListener("timeupdate", () => { if (ckStopAt != null && ckV.currentTime >= ckStopAt) { ckV.pause(); ckStopAt = null; } });
 ckV.addEventListener("loadedmetadata", ckDraw);
 ckV.addEventListener("seeked", () => { ckDraw(); ckGraph(); });
