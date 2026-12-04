@@ -30,6 +30,8 @@ def _setup(monkeypatch, fake, secs=0.3):
     monkeypatch.setitem(C.settings, 'uw_cut_on', True)
     monkeypatch.setitem(C.settings, 'uw_cut_secs', secs)
     monkeypatch.setitem(C.settings, 'uw_scene', 'Underwater')
+    monkeypatch.setitem(C.settings, 'uw_delay_secs', 0)     # cut in at once (the delay has its own test)
+    monkeypatch.setitem(C.settings, 'uw_entry_secs', 0)
 
 
 def _scenes(fake):
@@ -71,6 +73,40 @@ def test_operator_change_during_hold_is_kept(monkeypatch):
     fake.scene = 'Wide shot'                # the operator switched by hand
     time.sleep(0.4)
     assert fake.scene == 'Wide shot'
+
+
+def test_cut_waits_for_the_camera_delay(monkeypatch):
+    """The camera runs behind: the cut goes in at start + delay + entry, when its picture shows the entry."""
+    fake = FakeOBS()
+    _setup(monkeypatch, fake, secs=0.2)
+    C.settings['uw_delay_secs'] = 0.3
+    C.settings['uw_entry_secs'] = 0.2
+    horn = time.time() - 0.1                # meet-board heard of the start 0.1 s late
+    C._underwater_cut('7', horn)
+    time.sleep(0.25)
+    assert _scenes(fake) == []              # still on the blocks in the delayed picture
+    time.sleep(0.3)                         # past horn + 0.5
+    assert fake.scene == 'Underwater'
+    time.sleep(0.3)
+    assert _scenes(fake) == ['Underwater', 'Meet Streaming']
+
+
+def test_operator_change_during_the_wait_cancels(monkeypatch):
+    fake = FakeOBS()
+    _setup(monkeypatch, fake)
+    C.settings['uw_delay_secs'] = 0.3
+    C._underwater_cut('7', time.time())
+    time.sleep(0.1)
+    fake.scene = 'Wide shot'
+    time.sleep(0.5)
+    assert _scenes(fake) == [] and fake.scene == 'Wide shot'
+
+
+def test_horn_from_the_console_clock(monkeypatch):
+    monkeypatch.setitem(C.race_book.s, 'running_time', '0.4')
+    assert abs(C._race_horn() - (time.time() - 0.4)) < 0.05
+    monkeypatch.setitem(C.race_book.s, 'running_time', '45.10')   # joined mid-race: no cut
+    assert C._race_horn() is None
 
 
 def test_play_one_warmup_song_then_shuffle_continues():

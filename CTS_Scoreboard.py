@@ -37,6 +37,7 @@ import cts_signal
 import team_logos
 import updater
 import obs_client
+import underwater
 import music
 import music_mute
 import wiim
@@ -308,6 +309,23 @@ def _video_ring():
 
 
 threading.Thread(target=_video_ring, daemon=True).start()
+# Underwater camera: a short slow-motion dive clip on the meet board after each start
+UW = underwater.UnderwaterBoard(app_paths.data_path(), settings, VIDEO.ffmpeg, obs,
+                                emit=lambda d: _socketio_emit('uw_clip', d, namespace='/scoreboard'))
+
+
+def _uw_ring():
+    while True:
+        try:
+            if UW.enabled and not VIDEO.ffmpeg():
+                VIDEO.ensure_ffmpeg()
+            UW.tick()
+        except Exception as e:
+            print('underwater buffer:', e)
+        time.sleep(3)
+
+
+threading.Thread(target=_uw_ring, daemon=True).start()
 TOUCH = wall_watch.TouchWatch(app_paths.data_path(), settings, lambda: save_settings(), VIDEO, race_book)
 
 def enrich_from_saved_hy3(loader):
@@ -2860,10 +2878,11 @@ def _race_over(event, heat):
 UW_CUT = {'gen': 0, 'last': ''}
 
 
-def _underwater_cut(event):
-    """At each start: cut OBS to the underwater scene (hard cut, so the dive isn't missed), hold uw_cut_secs, then
-    go back to whatever scene was on. Skips the test race, a missing scene, and a camera with no picture - a dead
-    camera never blacks out the stream. If the operator changes scenes during the hold, theirs stays."""
+def _underwater_cut(event, horn=None):
+    """At each start: cut OBS to the underwater scene (hard cut) once the camera's delayed picture shows the swimmers
+    entering the water - start + camera delay + entry time - hold uw_cut_secs, then go back to whatever scene was on.
+    Skips the test race, a missing scene, and a camera with no picture - a dead camera never blacks out the stream.
+    If the operator changes scenes during the wait or the hold, theirs stays."""
     if not settings.get('uw_cut_on') or str(event or '').strip() in ('', str(TEST_EVENT)):
         return
     if obs.status().get('link') != 'up':
@@ -2871,11 +2890,16 @@ def _underwater_cut(event):
     UW_CUT['gen'] += 1
     gen = UW_CUT['gen']
     uw = settings.get('uw_scene') or 'Underwater'
-    secs = float(settings.get('uw_cut_secs') or 5)
+    secs = underwater.timing(settings)['hold']
+    cut_at = underwater.stream_cut_at(horn if horn is not None else time.time(), settings)
+
+    def scene_now():
+        r = obs.call('GetCurrentProgramScene')
+        return r.get('currentProgramSceneName') or r.get('sceneName')
 
     def run():
         try:
-            prev = obs.call('GetCurrentProgramScene').get('currentProgramSceneName') or obs.call('GetCurrentProgramScene').get('sceneName')
+            prev = scene_now()
             if prev == uw:
                 return
             items = obs.call('GetSceneItemList', {'sceneName': uw}).get('sceneItems') or []
@@ -2885,17 +2909,21 @@ def _underwater_cut(event):
                 if ms not in ('OBS_MEDIA_STATE_PLAYING',):
                     UW_CUT['last'] = 'skipped: underwater camera has no picture (%s)' % ms
                     return
+            wait = cut_at - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            if UW_CUT['gen'] != gen or scene_now() != prev:     # a newer start, or the operator switched
+                return
             try:
                 obs.call('SetSceneSceneTransitionOverride', {'sceneName': uw, 'transitionName': 'Cut'})
             except Exception:
                 pass
             obs.call('SetCurrentProgramScene', {'sceneName': uw})
-            UW_CUT['last'] = 'event %s: underwater %.1f s' % (event, secs)
+            UW_CUT['last'] = 'event %s: underwater %.1f s, in at start + %.1f s' % (event, secs, cut_at - (horn or cut_at))
             time.sleep(secs)
             if UW_CUT['gen'] != gen:            # a newer start took over
                 return
-            now = obs.call('GetCurrentProgramScene')
-            if (now.get('currentProgramSceneName') or now.get('sceneName')) == uw:
+            if scene_now() == uw:
                 obs.call('SetCurrentProgramScene', {'sceneName': prev})
         except Exception as e:
             UW_CUT['last'] = 'error: %s' % e
@@ -2903,9 +2931,25 @@ def _underwater_cut(event):
     threading.Thread(target=run, daemon=True).start()
 
 
+def _race_horn():
+    """Wall-clock time of the start: meet-board hears of it a few tenths late, the console clock says how late.
+    None when the race was already well under way (meet-board started mid-race)."""
+    c = race_book_secs(race_book.s.get('running_time'))
+    if c is None:
+        return time.time()
+    if c > 3.0:
+        return None
+    return time.time() - max(0.0, c)
+
+
 def _race_started():
     try:
-        _underwater_cut(race_book.s.get('current_event'))
+        horn = _race_horn()
+        ev = str(race_book.s.get('current_event') or '').strip()
+        if horn is not None:
+            _underwater_cut(ev, horn)
+            if ev and ev != str(TEST_EVENT):
+                UW.race_started(horn, 'E%s H%s' % (ev, str(race_book.s.get('current_heat') or '').strip()))
     except Exception as e:
         print('underwater cut:', e)
     _stream_activity()
@@ -3679,11 +3723,18 @@ def route_settings():
 
         if 'uw_form' in flask.request.form:      # underwater camera: cut to it for a few seconds at each start
             settings['uw_cut_on'] = 'uw_cut_on' in flask.request.form
-            try:
-                settings['uw_cut_secs'] = max(1.0, min(30.0, float(flask.request.form.get('uw_cut_secs') or 5)))
-            except ValueError:
-                settings['uw_cut_secs'] = 5.0
+            settings['uw_board_on'] = 'uw_board_on' in flask.request.form
+            for key, default, lo, hi in (('uw_cut_secs', 2.0, 1.0, 30.0), ('uw_delay_secs', 2.0, 0.0, 8.0),
+                                         ('uw_entry_secs', 0.6, 0.0, 3.0), ('uw_board_delay_secs', 2.0, 0.0, 8.0),
+                                         ('uw_board_secs', 2.0, 1.0, 6.0), ('uw_board_rate', 0.5, 0.25, 1.0)):
+                try:
+                    settings[key] = max(lo, min(hi, float(flask.request.form.get(key) or default)))
+                except ValueError:
+                    settings[key] = default
             settings['uw_scene'] = (flask.request.form.get('uw_scene') or '').strip() or 'Underwater'
+            new_uw = (flask.request.form.get('uw_cam_url') or '').strip()
+            if new_uw or 'uw_cam_url_clear' in flask.request.form:
+                settings['uw_cam_url'] = '' if 'uw_cam_url_clear' in flask.request.form else new_uw
             modified = True
 
         if 'scb_folder' in flask.request.form:
@@ -3765,8 +3816,11 @@ def route_settings():
                 obs_url=settings.get('obs_url', 'ws://127.0.0.1:4455'),
                 obs_password_set=bool(settings.get('obs_password')),
                 uw_cut_on=bool(settings.get('uw_cut_on')),
-                uw_cut_secs=settings.get('uw_cut_secs', 5),
                 uw_scene=settings.get('uw_scene', 'Underwater'),
+                uw_board_on=bool(settings.get('uw_board_on')),
+                uw_cam_url_set=bool((settings.get('uw_cam_url') or '').strip()),
+                uw_t=underwater.timing(settings),
+                uw_last=' / '.join(x for x in (UW_CUT.get('last'), UW.last) if x),
                 can_undo_schedule=bool(settings.get('event_info_prev')),
                 schedule_prev_name=settings.get('schedule_filename_prev', ''),
                 scb_watch_status=_scb_watch.get('message', ''),
@@ -4652,6 +4706,29 @@ def route_video_clip(rel):
     if not p:
         flask.abort(404)
     return flask.send_file(p, mimetype='video/mp4' if p.endswith('.mp4') else 'video/x-matroska', conditional=True)
+
+
+@app.route('/uw/clip/<name>')
+def route_uw_clip(name):
+    """The underwater dive clip the meet board plays after a start."""
+    if not re.fullmatch(r'uw_[0-9_]+\.mp4', name):
+        flask.abort(404)
+    return flask.send_from_directory(UW.clips_dir, name, mimetype='video/mp4', conditional=True)
+
+
+@app.route('/api/uw/test', methods=['POST'])
+def route_uw_test():
+    """Treat now as a start: make the board clip and send it (stand in front of the camera with a stopwatch to set the delay)."""
+    if not UW.camera_url():
+        return flask.jsonify({'error': 'no underwater camera address (set it, or connect OBS with the underwater scene)'}), 400
+    UW.race_started(time.time(), 'Test', force=True)
+    return flask.jsonify({'ok': True, 'ready_in': round(underwater.clip_window(time.time(), settings)[1] - time.time() + 2, 1)})
+
+
+@app.route('/api/uw/status')
+def route_uw_status():
+    return flask.jsonify({'stream': UW_CUT.get('last', ''), 'board': UW.last, 'recording': bool(UW._ring),
+                          'last_clip': UW.last_clip})
 
 
 @app.route('/api/console_results', methods=['GET', 'POST'])

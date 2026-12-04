@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Underwater camera timed to its delay.** The camera runs about 2 s behind, so the stream cut at the start showed
+  swimmers still on the blocks. The cut now goes in at start + camera delay + in-the-water time (defaults 2.0 + 0.6 s,
+  the start taken from the console clock) and holds 2 s (was 5). If the operator switches scenes while it waits,
+  it doesn't cut.
+- **Dive clip on the meet board.** With "Meet board: show a dive clip" on (Stream page), the underwater camera is
+  kept in a 1-second-piece rolling buffer; after each start the 2 s around the entry is joined into an MP4 (stream
+  copy, no re-encode) and the spectator board plays it full screen at half speed, then closes by itself.
+  "Test the board clip now" treats now as a start, for setting the delays with a stopwatch. Skips the test race.
+  `/uw/clip/<name>`, `POST /api/uw/test`, `GET /api/uw/status`; `?nouwclip` turns it off on a board page.
+
 - **Pink noise level** slider beside the Pink noise button (-50 to -10 dBFS, default -20), separate from the
   music and announcement volumes; it changes the noise while it plays and is saved.
 
