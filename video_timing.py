@@ -179,6 +179,9 @@ class VideoTiming:
         except (TypeError, ValueError):
             return
         with self._lock:
+            cur = self._cur
+            if cur and cur['event'] == e and cur['heat'] == h and time.time() - cur['race_start'] < 15:
+                return                      # the same start seen twice: keep the clip that's going
             self._stop_locked()
             now = time.time()
             rg = self._ring
