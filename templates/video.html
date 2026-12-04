@@ -70,7 +70,7 @@
       <button id="ckRun">Find touches</button></div>
     <p class="muted" style="margin:8px 0">Pick a heat, then click a lane's touch time to jump there in the video. The shaded boxes are where it
       watches for the touch; a lane's box flashes when the video reaches that lane's touch. When the guess is off, step to the
-      first frame the hand is on the wall and click that lane's <b>Set touch</b> - your marks are kept and used to tune the detection. Step frame by frame (1/30 s) to see the hand on the wall - or use the keys: ← → one frame, Shift+← → one second, space to play/pause. Zoom in on the wall with the mouse wheel, drag to move around, double-click to zoom back out.</p>
+      first frame the hand is on the wall and click that lane's <b>Set touch</b> - your marks are kept and used to tune the detection. Step frame by frame (1/30 s) to see the hand on the wall - or use the keys: ← → one frame, Shift+← → one second, space to play/pause. If the clip starts after the race did, step to the first frame the scoreboard in the picture reads 1.0 and click <b>Set start from board</b>. Zoom in on the wall with the mouse wheel, drag to move around, double-click to zoom back out.</p>
     <div id="ckBody" class="hidden">
       <div class="wrap" id="ckW" style="background:#000;cursor:zoom-in;touch-action:none" title="Mouse wheel to zoom in on a spot, drag to move around, double-click to zoom back out">
         <div id="ckZ" style="position:relative;transform-origin:0 0"><video id="ckV" style="display:block;width:100%" preload="auto" playsinline muted></video>
@@ -81,6 +81,9 @@
         <button id="ckB1" title="One second back">−1 s</button><button id="ckF1" title="One second forward">+1 s</button>
         <button id="ckStart" title="Stop on the frame where the race started - step back and forward to find the starter's strobe">Start</button>
         <button id="ckSetStart" title="Use the frame showing now as the start (the first frame the strobe is lit), and find the touches again">Set start here</button>
+        <span class="muted" title="When the clip begins after the start: step to the first frame the scoreboard in the picture shows this time, then click - the start is that many seconds earlier">Board reads
+          <input id="ckBoardT" value="1.0" inputmode="decimal" style="width:4.5em"> s</span>
+        <button id="ckBoardStart" title="The scoreboard in the picture shows that time on this frame: put the start that many seconds before it">Set start from board</button>
         <button id="ckAutoStart" class="hidden" title="Go back to finding the start automatically">Automatic start</button>
         <label class="muted">Speed <select id="ckSpd"><option>0.1</option><option selected>0.25</option><option>0.5</option><option>1</option></select></label>
         <label class="muted"><input type="checkbox" id="ckZones" checked> show zones</label>
@@ -464,6 +467,13 @@ async function ckSetStart(at) {
 }
 $("#ckSetStart").onclick = () => { ckV.pause(); ckSetStart(+(shown != null && Math.abs(shown - ckV.currentTime) < FD ? shown : ckV.currentTime).toFixed(3)); };
 $("#ckAutoStart").onclick = () => ckSetStart(null);
+$("#ckBoardStart").onclick = () => {
+  const r = parseFloat(String($("#ckBoardT").value).replace(",", "."));
+  if (!(r >= 0 && r < 600)) return alert("Type the time the scoreboard shows on this frame, e.g. 1.0");
+  ckV.pause();
+  const now = shown != null && Math.abs(shown - ckV.currentTime) < FD ? shown : ckV.currentTime;
+  ckSetStart(+(now - r).toFixed(3));
+};
 $("#ckStart").onclick = () => {
   const s0 = (((ck.info || {}).detect || {}).start_in_clip);
   if (s0 == null) return alert("Find touches first - that lines up the start.");
