@@ -46,6 +46,7 @@ class VideoTiming:
         self._detecting = set()
         self.ring_dir = os.path.join(self.dir, 'ring')
         self._ring = None           # the rolling recorder: {'proc', 'url', 'prefix', 't0', 'started'}
+        self.refs_fn = None         # clip -> {lane: {times, name}}: the heat's console times, kept with the clip
         os.makedirs(self.clips_dir, exist_ok=True)
         try:
             with open(self.index_file) as f:
@@ -263,6 +264,7 @@ class VideoTiming:
         except Exception:
             pass
         cur['rec_end'] = time.time()
+        self._freeze_refs(cur)
         path = os.path.join(self.clips_dir, cur['file'])
         cur['bytes'] = os.path.getsize(path) if os.path.exists(path) else 0
         cur['ok'] = cur['bytes'] > 0
@@ -396,6 +398,7 @@ class VideoTiming:
         cur['rec_end'] = picks[-1][2] if picks else stop_at
         cur['bytes'] = os.path.getsize(path) if ok else 0
         cur['ok'] = ok
+        self._freeze_refs(cur)
         with self._lock:
             self.index.append(cur)
             self._prune()
@@ -487,6 +490,17 @@ class VideoTiming:
             c.pop('start_from_stub', None)          # marked on this clip itself now
             self._carry_stub_starts()
             self._save_index()
+
+    def _freeze_refs(self, c):
+        """Keep the heat's console times (and swimmer names) with the clip, so a later meet reusing the same
+        event/heat numbers can't change them."""
+        if self.refs_fn and not c.get('refs'):
+            try:
+                r = self.refs_fn(c)
+                if r:
+                    c['refs'] = r
+            except Exception as e:
+                print('video refs:', e)
 
     @staticmethod
     def _stub(c):

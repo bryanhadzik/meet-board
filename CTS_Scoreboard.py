@@ -4525,19 +4525,46 @@ def _secs(txt):
         return 0.0
 
 
-def _video_refs(event, heat):
-    """The console's lane times for a heat (what the scoreboard showed), as reference times for the video."""
-    rec = (CONSOLE_LOG.get().get('%d:%d' % (int(event), int(heat))) or {}).get('lanes') or {}
+def _video_refs(event, heat, clip=None):
+    """The console's lane times for a heat (what the scoreboard showed), as reference times for the video.
+    For a clip: only the console's record of that same swim (a later meet's event/heat with the same numbers
+    doesn't count), and swimmer names only while that meet is the one loaded (a clip from another day gets none)."""
+    rec = CONSOLE_LOG.get().get('%d:%d' % (int(event), int(heat))) or {}
+    if clip and clip.get('rec_start'):
+        at = rec.get('at') or 0
+        if not (clip['rec_start'] - 120 <= at <= (clip.get('rec_end') or clip['rec_start']) + 1800):
+            return {}
+    same_day = not clip or time.strftime('%Y%m%d', time.localtime(clip.get('rec_start') or time.time())) == time.strftime('%Y%m%d')
     refs = {}
-    for lane, x in rec.items():
+    for lane, x in (rec.get('lanes') or {}).items():
         t = _secs(x.get('time'))
         if t:
-            try:
-                name = event_info.get_display_string(int(event), int(heat), int(lane)) or ''
-            except Exception:
-                name = ''
+            name = ''
+            if same_day:
+                try:
+                    name = event_info.get_display_string(int(event), int(heat), int(lane)) or ''
+                except Exception:
+                    name = ''
             refs[str(lane)] = {'times': {'console': t}, 'name': str(name).strip()}
     return refs
+
+
+VIDEO.refs_fn = lambda c: _video_refs(c['event'], c['heat'], c)      # frozen onto each clip when it's finished
+
+
+@app.route('/api/video/refs', methods=['POST'])
+def route_video_refs():
+    """Set a clip's reference times and names by hand: {file, refs: {lane: {times: {console: s}, name}}}."""
+    d = flask.request.get_json(silent=True) or {}
+    c = VIDEO.entry(d.get('file') or '')
+    if not c:
+        return flask.jsonify({'error': 'no such clip'}), 404
+    refs = d.get('refs') or {}
+    with VIDEO._lock:
+        c['refs'] = refs
+        c.pop('refs_used', None)        # what the last detection used - stale now
+        VIDEO._save_index()
+    return flask.jsonify({'ok': True, 'lanes': len(refs)})
 
 
 @app.route('/api/video/detect', methods=['POST'])
@@ -4547,7 +4574,7 @@ def route_video_detect():
     if not c:
         return flask.jsonify({'error': 'no such clip'}), 404
     try:
-        VIDEO.run_detect(c['file'], None if c.get('refs') else _video_refs(c['event'], c['heat']))
+        VIDEO.run_detect(c['file'], None if c.get('refs') else _video_refs(c['event'], c['heat'], c))
     except Exception as e:
         return flask.jsonify({'error': str(e)}), 400
     return flask.jsonify({'ok': True})
@@ -4562,7 +4589,7 @@ def route_video_start():
         return flask.jsonify({'error': 'no such clip'}), 404
     try:
         VIDEO.set_start(c['file'], d.get('at'))
-        VIDEO.run_detect(c['file'], None if c.get('refs') else _video_refs(c['event'], c['heat']))
+        VIDEO.run_detect(c['file'], None if c.get('refs') else _video_refs(c['event'], c['heat'], c))
     except Exception as e:
         return flask.jsonify({'error': str(e)}), 400
     return flask.jsonify({'ok': True})
@@ -4596,7 +4623,7 @@ def route_video_clipinfo():
         return flask.jsonify({'error': 'no such clip'}), 404
     out = {k: c.get(k) for k in ('event', 'heat', 'file', 'label', 'imported', 'rec_start', 'rec_end', 'race_start', 'detect')}
     out['detecting'] = c['file'] in VIDEO._detecting
-    out['refs'] = c.get('refs_used') or c.get('refs') or _video_refs(c['event'], c['heat'])
+    out['refs'] = c.get('refs_used') or c.get('refs') or _video_refs(c['event'], c['heat'], c)
     out['board'] = VIDEO.board_for(c['file'])
     out['strobe'] = VIDEO.board_for(c['file'], 'strobe')
     out['start_fixed'] = c.get('start_fixed')
