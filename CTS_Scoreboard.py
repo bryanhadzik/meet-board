@@ -4631,7 +4631,7 @@ def route_video_api():
             settings['video_cam_url'] = str(d['cam_url'] or '').strip()
         if 'geom' in d:
             try:
-                VIDEO.set_geom(d['geom'])
+                VIDEO.set_geom(d['geom'], d.get('geom_clip') or None)
             except (ValueError, TypeError) as e:
                 return flask.jsonify({'error': str(e)}), 400
         if 'strobe' in d:
@@ -4777,6 +4777,9 @@ def route_video_clipinfo():
     out['strobe'] = VIDEO.board_for(c['file'], 'strobe')
     out['start_fixed'] = c.get('start_fixed')
     out['marks'] = c.get('marks') or {}
+    out['pic'] = 'stream' if c.get('imported') else 'camera'      # whose lane lines it uses
+    g = c.get('geom') or {}
+    out['lanes_geom'] = {'finish': g.get('finish') or [], 'turn': g.get('turn') or [], 'saved': g.get('saved')} if c.get('imported') else None
     return flask.jsonify(out)
 
 

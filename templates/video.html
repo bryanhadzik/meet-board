@@ -43,8 +43,8 @@
   </div>
 
   <div class="card">
-    <div class="row"><b>Lanes</b><span class="muted" id="gsaved"></span><span style="flex:1"></span>
-      <select id="src" title="The lane ropes are out between meets - use a recorded heat, or a picture you saved during a meet"><option value="">Live camera</option></select>
+    <div class="row"><b>Lanes</b><span id="gpic" title="Which lane lines you're marking: pick a live/camera picture for the camera's, or a heat cut from the stream recording for OBS's zoomed-in picture" style="color:#fff;border-radius:10px;padding:1px 9px;font-size:12px;background:#2a7a4f">Camera (raw feed)</span><span class="muted" id="gsaved"></span><span style="flex:1"></span>
+      <select id="src" title="The lane ropes are out between meets - use a recorded heat, or a picture you saved during a meet. A heat cut from the stream recording marks OBS's stream picture lanes instead of the camera's."><option value="">Live camera</option></select>
       <button id="snap">Refresh still</button><button id="upl" title="Use a picture taken from this camera during a meet (a screenshot of the camera in OBS works if it isn't cropped)">Use a picture…</button><input type="file" id="file" accept="image/*" style="display:none"><button id="undo">Undo point</button><button id="clr">Start over</button><button id="save">Save</button></div>
     <div class="row" style="margin-top:6px"><button id="bMark" title="Mark the lane-time scoreboard in the picture, to see when each lane's time showed up on it">Mark scoreboard</button>
       <span class="muted" id="bInfo"></span>
@@ -161,9 +161,29 @@ cv.addEventListener("wheel", e => {
 $("#zoomTip").onclick = e => e.preventDefault();
 $("#undo").onclick = () => { const c = pts.turn.length ? "turn" : "finish"; pts[c].pop(); draw(); };
 $("#clr").onclick = () => { if (confirm("Clear all marked points?")) { pts = {finish: [], turn: []}; draw(); } };
+// two sets of lane lines: the camera's raw picture (live, and heats recorded from the camera) and OBS's zoomed-in
+// stream picture (heats cut from the stream recording). The picture chosen in the list says which one is marked.
+let PIC = "camera";
+function picOf(f) { const c = f && (S.recent || []).find(x => x.file === f); return c && c.imported ? "stream" : "camera"; }
+function loadPicPts() {
+  const f = $("#src").value; PIC = picOf(f);
+  const g = PIC === "stream" ? (S.geom_stream || {}) : (S.geom || {});
+  const fill = gg => { pts = gg && gg.finish && gg.finish.length ? {finish: [...gg.finish], turn: [...(gg.turn || [])]} : {finish: [], turn: []}; picLabel(gg); draw(); };
+  if (PIC === "stream" && !(g.finish || []).length && f)      // no stream lines saved yet: start from this clip's own
+    api("/api/video/clipinfo?file=" + encodeURIComponent(f)).then(j => fill(j.lanes_geom)).catch(() => fill(null));
+  else fill(g);
+}
+function picLabel(g) {
+  $("#gpic").textContent = PIC === "stream" ? "OBS stream picture" : "Camera (raw feed)";
+  $("#gpic").style.background = PIC === "stream" ? "#7b4fd1" : "#2a7a4f";
+  $("#gsaved").textContent = g && g.saved ? "saved " + g.saved : "not marked yet";
+}
 $("#save").onclick = async () => {
   if (pts.finish.length !== 9 || pts.turn.length !== 9) return alert("Mark all 9 points on both walls first.");
-  try { S = await api("/api/video", {geom: pts}); show(); alert("Lanes saved."); } catch (e) { alert(e.message); }
+  const f = $("#src").value;
+  try { S = await api("/api/video", {geom: pts, geom_clip: PIC === "stream" ? f : null}); show(); loadPicPts();
+    alert(PIC === "stream" ? "Stream lanes saved. Every heat cut from the stream recording uses them now - their touches are being found again (one heat at a time, about a minute each)." : "Camera lanes saved."); }
+  catch (e) { alert(e.message); }
 };
 function snap() {
   const i = new Image();
@@ -172,7 +192,7 @@ function snap() {
   const c = $("#src").value;
   i.src = "/api/video/snapshot.jpg?t=" + Date.now() + (c ? "&clip=" + encodeURIComponent(c) : "");
 }
-$("#src").onchange = () => { snap(); loadSrcBoard(); };
+$("#src").onchange = () => { snap(); loadSrcBoard(); loadPicPts(); };
 // ---- the scoreboard in the picture
 let bm = {on: false, pts: []}, srcBoard, sm = {on: false, pts: []}, srcStrobe;
 function curStrobe() { return srcStrobe !== undefined ? srcStrobe : ((S && S.geom) || {}).strobe || null; }
@@ -257,7 +277,7 @@ function show() {
   $("#err").textContent = S.error || ""; fillSrc(); ckFill();
   if (!bm.on) bShow();
   if (!sm.on) sShow();
-  $("#gsaved").textContent = S.geom && S.geom.saved ? "saved " + S.geom.saved : "not marked yet";
+  picLabel(PIC === "stream" ? S.geom_stream : S.geom);
   $("#clips").innerHTML = (S.recent || []).map(c => `<tr><td>E${c.event} H${c.heat}</td><td>${tm(c.rec_start)}</td><td>${c.rec_end ? Math.round(c.rec_end - c.rec_start) + " s" : ""}</td>
     <td>${c.bytes ? (c.bytes / 1e6).toFixed(0) + " MB" : ""}</td><td>${c.ok ? `<a href="/api/video/clip/${encodeURI(c.file)}">download</a>` : "failed"}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">None yet.</td></tr>`;
 }

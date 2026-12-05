@@ -446,7 +446,67 @@ class VideoTiming:
     def geom(self):
         return self.settings.get('video_geom') or {}
 
-    def set_geom(self, g):
+    def stream_geom(self):
+        """The lane lines for OBS's stream picture (zoomed in from the camera): used by clips cut from the stream
+        recording (imported clips)."""
+        return self.settings.get('video_geom_stream') or {}
+
+    def set_geom(self, g, clip=None):
+        """Save the lane lines. clip = an imported clip (OBS's stream picture): they go on every imported clip and are
+        kept as the stream picture's lines (and those clips' touches are found again); otherwise the camera's."""
+        c = self.entry(clip) if clip else None
+        if c and c.get('imported'):
+            return self._set_stream_geom(g)
+        return self._set_camera_geom(g)
+
+    def _set_stream_geom(self, g):
+        new = self._geom_pts(g)
+        new['saved'] = time.strftime('%Y-%m-%d %H:%M')
+        redo = []
+        with self._lock:
+            for x in self.index:
+                if x.get('imported'):
+                    old = x.get('geom') or {}
+                    x['geom'] = dict(new, board=old.get('board'), strobe=old.get('strobe'))
+                    if x.get('ok') and (x.get('refs') or x.get('refs_used')):
+                        redo.append(x['file'])
+            self._save_index()
+        self.settings['video_geom_stream'] = new
+        self.save_settings()
+        self._redetect(redo)
+        return new
+
+    def _redetect(self, files):
+        """Find the touches again in these clips, one at a time (in the background)."""
+        def go():
+            for f in files:
+                try:
+                    self.run_detect(f)
+                except Exception as e:
+                    self.log('redetect %s: %s' % (f, e))
+                    continue
+                for _ in range(600):
+                    if f not in self._detecting:
+                        break
+                    time.sleep(1)
+        if files:
+            threading.Thread(target=go, daemon=True).start()
+
+    def _geom_pts(self, g):
+        def pts(a):
+            out = []
+            for p in (a or [])[:9]:
+                x, y = float(p[0]), float(p[1])
+                if not (0 <= x <= 1 and 0 <= y <= 1):
+                    raise ValueError('points must be fractions of the frame')
+                out.append([round(x, 5), round(y, 5)])
+            return out
+        r = {'finish': pts(g.get('finish')), 'turn': pts(g.get('turn')), 'lane1': g.get('lane1') or 'first'}
+        if len(r['finish']) != 9 or len(r['turn']) != 9:
+            raise ValueError('mark all 9 points on both walls')
+        return r
+
+    def _set_camera_geom(self, g):
         def pts(a):
             out = []
             for p in (a or [])[:9]:
@@ -633,7 +693,7 @@ class VideoTiming:
                 'gb': round(sum(c.get('bytes') or 0 for c in self.index) / 1e9, 2),
                 'keep_days': float(self.settings.get('video_keep_days') or 14),
                 'keep_gb': float(self.settings.get('video_keep_gb') or 40),
-                'geom': self.geom(), 'error': self.last_error,
+                'geom': self.geom(), 'geom_stream': self.stream_geom(), 'error': self.last_error,
                 'recent': [dict({k: c.get(k) for k in ('event', 'heat', 'file', 'race_start', 'rec_start', 'rec_end', 'bytes',
                                                         'ok', 'label', 'imported')},
                                 detected=bool(c.get('detect')), detecting=c.get('file') in self._detecting)
@@ -654,7 +714,7 @@ class VideoTiming:
         os.replace(path + '.part', path)
         c = {'event': int(meta['event']), 'heat': int(meta['heat']), 'file': rel, 'imported': True,
              'label': str(meta.get('label') or '')[:80], 'start_guess': float(meta.get('start_guess') or 0),
-             'refs': meta.get('refs') or {}, 'geom': meta.get('geom') or None,
+             'refs': meta.get('refs') or {}, 'geom': meta.get('geom') or (dict(self.stream_geom()) or None),
              'rec_start': float(meta.get('rec_start') or time.time()), 'rec_end': meta.get('rec_end'),
              'race_start': meta.get('race_start'), 'bytes': os.path.getsize(path), 'ok': True}
         with self._lock:
