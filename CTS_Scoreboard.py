@@ -2315,12 +2315,16 @@ def _break_results():
 def _break_slide():
     b = _break_cfg()
     out = {'on': BREAK['on'], 'final': BREAK['final'], 'after': b['after'], 'auto': bool(b['auto']), 'delay': b['delay'],
-           'final_auto': bool(b.get('final_auto', True)), 'pending': bool(BREAK['timer'])}
+           'final_auto': bool(b.get('final_auto', True)), 'pending': bool(BREAK['timer']),
+           # the stream shows the final results the same way as the warm-up slide (Settings -> Warm-up slide)
+           'stream_layout': meet_board.slide_layout(settings), 'big_pct': meet_board.slide_big_pct(settings)}
     if not BREAK['on']:
         return out
     res = _break_results() or {}
     out['meet'] = (res.get('meet') or {}).get('name') if isinstance(res.get('meet'), dict) else (res.get('meet') or '')
-    out['scores'] = [{'name': x.get('name', ''), 'code': x.get('code') or x.get('team') or '', 'total': x.get('total', 0)}
+    # women's and men's team scores are separate standings (F / M); total kept for older pages
+    out['scores'] = [{'name': x.get('name', ''), 'code': x.get('code') or x.get('team') or '', 'total': x.get('total', 0),
+                      'F': x.get('F'), 'M': x.get('M')}
                      for x in (res.get('scores') or [])]
     done, coming = [], []
     for ev in res.get('events') or []:
