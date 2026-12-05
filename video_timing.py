@@ -27,8 +27,9 @@ _NOWIN = 0x08000000 if os.name == 'nt' else 0   # CREATE_NO_WINDOW
 
 
 def mask(url):
-    """rtsp://user:pass@host/... -> rtsp://user:***@host/..."""
-    return re.sub(r'(//[^:/@]+:)[^@]*@', r'\1***@', url or '')
+    """rtsp://user:pass@host/... -> rtsp://user:***@host/... (and a password= in the address, as some cameras take it)"""
+    u = re.sub(r'(//[^:/@]+:)[^@]*@', r'\1***@', url or '')
+    return re.sub(r'(?i)((?:password|pass|pwd)=)[^&;/]*', r'\1***', u)
 
 
 class VideoTiming:
@@ -137,7 +138,9 @@ class VideoTiming:
             names = [i['inputName'] for i in inputs if i.get('inputKind') in ('ffmpeg_source', 'vlc_source')]
             if want:
                 names = [n for n in names if n == want] or names
-            for n in sorted(names, key=lambda n: (n != (want or 'Media'), n)):
+            # the pool camera: the source named in the settings, else not the underwater camera (that one is for
+            # the dive shot, not the touches)
+            for n in sorted(names, key=lambda n: (n != (want or 'Media'), 'underwater' in n.lower() or 'uw' == n.lower()[:2], n)):
                 s = self.obs.call('GetInputSettings', {'inputName': n}).get('inputSettings') or {}
                 cand = s.get('input') or ''
                 if not cand and s.get('playlist'):
@@ -618,7 +621,14 @@ class VideoTiming:
             cur = dict(self._cur) if self._cur else None
         if self.enabled and not self.ffmpeg():
             self.ensure_ffmpeg()
+        rg = self._ring
+        buf = None
+        if rg:
+            pcs = self._ring_pieces(rg) if rg.get('t0') else []
+            buf = {'running': rg['proc'].poll() is None, 'started': rg.get('started'), 'connected': bool(rg.get('t0')),
+                   'seconds': round(pcs[-1][2] - pcs[0][1], 1) if pcs else 0, 'last_piece': pcs[-1][2] if pcs else None}
         return {'enabled': self.enabled, 'ffmpeg': bool(self.ffmpeg()), 'installing': self.installing, 'camera': mask(url) if url else '',
+                'buffer': buf,
                 'camera_from': src, 'recording': cur, 'clips': len(self.index),
                 'gb': round(sum(c.get('bytes') or 0 for c in self.index) / 1e9, 2),
                 'keep_days': float(self.settings.get('video_keep_days') or 14),
