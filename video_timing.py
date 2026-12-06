@@ -526,13 +526,13 @@ class VideoTiming:
         return g
 
     @staticmethod
-    def _board(b):
+    def _board(b, what='scoreboard'):
         box = [float(v) for v in (b.get('box') or [])]
         if len(box) != 4 or not all(0 <= v <= 1 for v in box):
-            raise ValueError('scoreboard box must be 4 fractions of the frame')
+            raise ValueError(f'{what} box must be 4 fractions of the frame')
         x0, x1, y0, y1 = sorted(box[0::2])[0], sorted(box[0::2])[1], sorted(box[1::2])[0], sorted(box[1::2])[1]
         if x1 - x0 < 0.005 or y1 - y0 < 0.005:
-            raise ValueError('scoreboard box is too small')
+            raise ValueError(f'{what} box is too small - click two corners a little farther apart' + (' (zoom in with the mouse wheel to mark it)' if what == 'strobe' else ''))
         top, bot = int(b.get('top') or 1), int(b.get('bottom') or 8)
         if not (1 <= top <= 10 and 1 <= bot <= 10):
             raise ValueError('lanes must be 1-10')
@@ -542,7 +542,7 @@ class VideoTiming:
         """Where the starter's strobe is in the picture ({box: [x0, y0, x1, y1]} fractions, or None), same rules as
         the scoreboard: on every imported clip with the same picture, or on the camera's."""
         if b:
-            box = self._board({'box': b.get('box'), 'top': 1, 'bottom': 1})['box']
+            box = self._board({'box': b.get('box'), 'top': 1, 'bottom': 1}, 'strobe')['box']
             b = {'box': box}
         return self._set_pic('strobe', b or None, clip)
 
