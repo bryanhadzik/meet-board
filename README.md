@@ -1,3 +1,7 @@
+> **Moved:** meet-board is now part of **MeetDeck** ([bryanhadzik/meetdeck](https://github.com/bryanhadzik/meetdeck), folder `meetboard/`).
+> Turn it on in MeetDeck under Setup > Experimental > Meet-board; MeetDeck runs it and its updates update it.
+> This repository is archived - its history stays here, new work goes into MeetDeck.
+
 # meet-board
 
 Pool swim-meet display software for a Colorado Time Systems (CTS) console:
