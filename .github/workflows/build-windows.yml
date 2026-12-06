@@ -64,8 +64,8 @@ jobs:
           MSG: ${{ github.event.head_commit.message }}
         run: |
           printf '%s\n' "$MSG" | grep -viE '^(co-authored-by|claude-session|signed-off-by):' > notes.md
-          printf '\nInstall: download meet-board.exe (and optionally the launcher files) into a folder like C:\\MeetBoard.\n' >> notes.md
-          printf 'Update: double-click meet-board-launcher.exe (or .cmd) and click Update, or Settings > Software Update.\n' >> notes.md
+          printf '\nInstall: in MeetDeck, Setup > Experimental > Meet-board (MeetDeck downloads meet-board.exe, starts it with MeetDeck and stops it on Quit).\n' >> notes.md
+          printf 'Update: Settings > Software Update on the meet board.\n' >> notes.md
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
