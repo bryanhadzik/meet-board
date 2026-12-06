@@ -456,10 +456,10 @@ class VideoTiming:
         kept as the stream picture's lines (and those clips' touches are found again); otherwise the camera's."""
         c = self.entry(clip) if clip else None
         if c and c.get('imported'):
-            return self._set_stream_geom(g)
+            return self._set_stream_geom(g, first=clip)
         return self._set_camera_geom(g)
 
-    def _set_stream_geom(self, g):
+    def _set_stream_geom(self, g, first=None):
         new = self._geom_pts(g)
         new['saved'] = time.strftime('%Y-%m-%d %H:%M')
         redo = []
@@ -469,8 +469,12 @@ class VideoTiming:
                     old = x.get('geom') or {}
                     x['geom'] = dict(new, board=old.get('board'), strobe=old.get('strobe'))
                     if x.get('ok') and (x.get('refs') or x.get('refs_used')):
-                        redo.append(x['file'])
+                        redo.append(x)
             self._save_index()
+        # the heat being looked at first, then the newest meet's heats in race order, older meets after
+        day = lambda x: time.strftime('%Y%m%d', time.localtime(x.get('rec_start') or 0))
+        redo.sort(key=lambda x: (x['file'] != first, -int(day(x)), x.get('rec_start') or 0))
+        redo = [x['file'] for x in redo]
         self.settings['video_geom_stream'] = new
         self.save_settings()
         self._redetect(redo)
